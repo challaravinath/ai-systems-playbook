@@ -30,7 +30,8 @@ A living plan. Problems are built in roughly this order, and the order changes a
 | Pack the context window | 0/1 knapsack DP vs greedy, token budgets | Enterprise RAG | Planned |
 | Single-flight: stop a cache stampede | Request coalescing, `TaskCompletionSource` | Semantic cache at scale | Planned |
 | Near-duplicate detection in training data | MinHash, locality-sensitive hashing | Embedding pipeline | Planned |
-| Vector search: from brute force to IVF | Heaps, k-means, recall vs latency | Embedding pipeline | Planned |
+| [Vector search, Part A: from brute force to IVF](dsa/search/vector-search/) | Heaps, k-means, recall vs latency | Embedding pipeline | Done |
+| Vector search, Part B: HNSW | Graphs, greedy search, priority queues | Embedding pipeline | Next |
 | [Fewest GPUs that meet the SLO](dsa/search/fewest-gpus-for-slo/) | Binary search on the answer | Inference serving | Done |
 | Continuous-batching scheduler with a KV-cache memory budget | Greedy scheduling, pre-emption | Inference serving | Planned |
 | Place models on GPUs | Bin packing (first-fit decreasing), approximation bounds | Adapter serving | Planned |
