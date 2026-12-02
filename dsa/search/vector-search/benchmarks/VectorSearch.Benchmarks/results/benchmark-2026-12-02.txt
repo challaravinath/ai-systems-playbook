@@ -1,0 +1,42 @@
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9974)
+Intel Core Ultra 5 225U 1.50GHz, 1 CPU, 14 logical and 12 physical cores
+.NET SDK 10.0.401
+  [Host]     : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+  Job-LDGXYW : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+
+Affinity=00000000000001  IterationCount=15  LaunchCount=1  
+WarmupCount=5  
+
+| Method | Setting          | Mean      | Error     | StdDev    | Median    | P95       | Allocated |
+|------- |----------------- |----------:|----------:|----------:|----------:|----------:|----------:|
+| Search | exact            | 25.984 ms | 0.5010 ms | 0.4441 ms | 25.876 ms | 26.799 ms |     257 B |
+| Search | ids-only-2048-64 |  4.689 ms | 0.1332 ms | 0.1181 ms |  4.696 ms |  4.865 ms |    1312 B |
+| Search | ivf-1024-32      |  1.187 ms | 0.0193 ms | 0.0181 ms |  1.187 ms |  1.214 ms |     800 B |
+| Search | ivf-2048-64      |  1.275 ms | 0.0105 ms | 0.0098 ms |  1.274 ms |  1.288 ms |    1312 B |
+
+// * Hints *
+Outliers
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (27.49 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (5.21 ms)
+
+// * Legends *
+  Setting   : Value of the 'Setting' parameter
+  Mean      : Arithmetic mean of all measurements
+  Error     : Half of 99.9% confidence interval
+  StdDev    : Standard deviation of all measurements
+  Median    : Value separating the higher half of all measurements (50th percentile)
+  P95       : Percentile 95
+  Allocated : Allocated memory per single operation (managed only, inclusive, 1KB = 1024B)
+  1 ms      : 1 Millisecond (0.001 sec)
+
+// * Diagnostic Output - MemoryDiagnoser *
+
+
+// ***** BenchmarkRunner: End *****
+Run time: 00:06:00 (360.88 sec), executed benchmarks: 4
+
+Global total time: 00:06:10 (370.95 sec), executed benchmarks: 4
+// * Artifacts cleanup *
+Artifacts cleanup is finished
+
+[exited with code 0]
