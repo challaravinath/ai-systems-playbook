@@ -4,21 +4,21 @@ namespace VectorSearch.Tests;
 
 public class IvfIndexTests
 {
-    // The paper example: A(1,1) B(2,1) C(1,2) G(4,4) D(8,8) E(9,8) F(8,9), ids 0..6.
-    static readonly VectorSet Paper = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
+    // The seven-point example: A(1,1) B(2,1) C(1,2) G(4,4) D(8,8) E(9,8) F(8,9), ids 0..6.
+    static readonly VectorSet SevenPoints = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
     const int A = 0, B = 1, C = 2, G = 3, D = 4, E = 5, F = 6;
 
     /// <summary>k-means started from A and D: lists {A,B,C,G} with centroid (2,2) and {D,E,F} with centroid (8.33,8.33).</summary>
-    static IvfIndex PaperIndex()
+    static IvfIndex SevenPointIndex()
     {
-        var km = KMeans.TrainFrom(Paper, [A, D], maxRounds: 20);
-        return IvfIndex.Build(Paper, km, Metric.SquaredL2);
+        var km = KMeans.TrainFrom(SevenPoints, [A, D], maxRounds: 20);
+        return IvfIndex.Build(SevenPoints, km, Metric.SquaredL2);
     }
 
     [Fact]
-    public void PaperExampleListsAreAsTraced()
+    public void SevenPointExampleListsAreAsTraced()
     {
-        var index = PaperIndex();
+        var index = SevenPointIndex();
         Assert.Equal(2, index.ListCount);
         Assert.Equal([2f, 2f], index.Centroids[0].ToArray());
         Assert.Equal([A, B, C, G], index.IdsInList(0).ToArray());
@@ -26,9 +26,9 @@ public class IvfIndexTests
     }
 
     [Fact]
-    public void PaperExampleOneProbeMissesGTwoProbesFindIt()
+    public void SevenPointExampleOneProbeMissesGTwoProbesFindIt()
     {
-        var index = PaperIndex();
+        var index = SevenPointIndex();
         // q = (5.5,5.5) is nearer centroid 1 (16.1) than centroid 0 (24.5), so one probe scans {D,E,F} only.
         var one = index.Search([5.5f, 5.5f], 1, nprobe: 1, out int scannedOne);
         Assert.Equal([new Neighbor(D, 12.5f)], one);   // wrong: the true nearest is G
@@ -44,14 +44,14 @@ public class IvfIndexTests
     {
         // q = (1,1). By L2, centroid 0 (2,2) is nearer: 2 vs 102.7. By dot, centroid 1 (8.33,8.33) would win:
         // 16.7 vs 4. Lists were filled by L2, so they must be ranked by L2: one probe scans {A,B,C,G} and finds A.
-        var result = PaperIndex().Search([1f, 1f], 1, nprobe: 1);
+        var result = SevenPointIndex().Search([1f, 1f], 1, nprobe: 1);
         Assert.Equal([new Neighbor(A, 0f)], result);
     }
 
     [Fact]
     public void FewerThanKWhenTheScannedListsAreSmall()
     {
-        var result = PaperIndex().Search([5.5f, 5.5f], 5, nprobe: 1);
+        var result = SevenPointIndex().Search([5.5f, 5.5f], 5, nprobe: 1);
         Assert.Equal([D, E, F], result.Select(n => n.Id));
     }
 
@@ -140,7 +140,7 @@ public class IvfIndexTests
     [Fact]
     public void ScannedIsTheSizeOfTheProbedLists()
     {
-        var index = PaperIndex();
+        var index = SevenPointIndex();
         index.Search([0f, 0f], 1, nprobe: 1, out int scanned);
         Assert.Equal(index.ListSize(0), scanned); // (0,0) is nearest centroid 0
     }
@@ -162,25 +162,25 @@ public class IvfIndexTests
     [Fact]
     public void BadInputsAreRejected()
     {
-        var index = PaperIndex();
+        var index = SevenPointIndex();
         Assert.Throws<ArgumentOutOfRangeException>(() => index.Search([1, 1], 0, 1));
         Assert.Equal("nprobe", Assert.Throws<ArgumentOutOfRangeException>(() => index.Search([1, 1], 1, 0)).ParamName);
         Assert.Throws<ArgumentException>(() => index.Search([1, 1, 1], 1, 1));
         Assert.Throws<ArgumentException>(() => index.Search([float.NaN, 1], 1, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => index.WithProbes(0));
-        Assert.Throws<ArgumentNullException>(() => IvfIndex.Build(null!, KMeans.Train(Paper, 2, 1), Metric.SquaredL2));
-        Assert.Throws<ArgumentNullException>(() => IvfIndex.Build(Paper, null!, Metric.SquaredL2));
-        Assert.Throws<ArgumentOutOfRangeException>(() => IvfIndex.Build(Paper, KMeans.Train(Paper, 2, 1), (Metric)99));
+        Assert.Throws<ArgumentNullException>(() => IvfIndex.Build(null!, KMeans.Train(SevenPoints, 2, 1), Metric.SquaredL2));
+        Assert.Throws<ArgumentNullException>(() => IvfIndex.Build(SevenPoints, null!, Metric.SquaredL2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => IvfIndex.Build(SevenPoints, KMeans.Train(SevenPoints, 2, 1), (Metric)99));
 
         var other = new VectorSet([1, 2, 3, 4, 5, 6], 3);
-        Assert.Throws<ArgumentException>(() => IvfIndex.Build(Paper, KMeans.Train(other, 1, 1), Metric.SquaredL2));
+        Assert.Throws<ArgumentException>(() => IvfIndex.Build(SevenPoints, KMeans.Train(other, 1, 1), Metric.SquaredL2));
     }
 
     [Fact]
     public void DotNeedsUnitLengthDataAndQuery()
     {
         // Not unit length: rejected at build.
-        Assert.Throws<ArgumentException>(() => IvfIndex.Build(Paper, KMeans.Train(Paper, 2, 1), Metric.Dot));
+        Assert.Throws<ArgumentException>(() => IvfIndex.Build(SevenPoints, KMeans.Train(SevenPoints, 2, 1), Metric.Dot));
 
         var unit = new VectorSet([1, 0, 0, 1, 0.6f, 0.8f], 2);
         var index = IvfIndex.Build(unit, KMeans.Train(unit, 2, 1), Metric.Dot);

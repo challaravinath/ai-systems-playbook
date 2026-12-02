@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VectorSearch\VectorSearch.csproj" />
+    <ProjectReference Include="..\..\experiments\VectorSearch.Experiments\VectorSearch.Experiments.csproj" />
   </ItemGroup>
 
 </Project>
