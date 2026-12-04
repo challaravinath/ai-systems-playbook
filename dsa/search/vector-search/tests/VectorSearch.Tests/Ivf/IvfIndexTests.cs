@@ -42,7 +42,7 @@ public class IvfIndexTests
     [Fact]
     public void ListsAreRankedByL2NotByDot()
     {
-        // q = (1,1). By L2, centroid 0 (2,2) is nearer: 2 vs 102.7. By dot, centroid 1 (8.33,8.33) would win:
+        // q = (1,1). By L2, centroid 0 (2,2) is nearer: 2 vs 107.6. By dot, centroid 1 (8.33,8.33) would win:
         // 16.7 vs 4. Lists were filled by L2, so they must be ranked by L2: one probe scans {A,B,C,G} and finds A.
         var result = SevenPointIndex().Search([1f, 1f], 1, nprobe: 1);
         Assert.Equal([new Neighbor(A, 0f)], result);
