@@ -102,6 +102,37 @@ public class ExperimentTests
         Assert.Equal(9, r.MaxMs, 9);
     }
 
+    // When the fixed cost is large and a second request is close behind, a short wait pays.
+    // Every batch costs 10 ms, N = 2, arrivals at 0 and 1 ms.
+    // T = 0: 0 runs alone (0-10), 1 waits for it and runs 10-20. Latencies 10 and 19 ms.
+    // T = 2: the batch fills at 1 ms and runs [0, 1] from 1 to 11. Latencies 11 and 10 ms.
+    [Fact]
+    public async Task A_short_wait_pays_when_the_fixed_cost_is_large_and_a_second_request_is_close_behind()
+    {
+        long[] arrivals = [0, Ms(1)];
+
+        var noWait = await Experiment.RunAsync(Flat(10), maxBatchSize: 2, TimeSpan.Zero, arrivals);
+        var shortWait = await Experiment.RunAsync(Flat(10), maxBatchSize: 2, TimeSpan.FromMilliseconds(2), arrivals);
+
+        Assert.Equal(2, noWait.Batches);
+        Assert.Equal(19, noWait.MaxMs, 9);
+        Assert.Equal(1, shortWait.Batches);
+        Assert.Equal(11, shortWait.MaxMs, 9);
+    }
+
+    [Fact]
+    public void The_what_if_cost_is_a_fixed_part_plus_a_part_per_item()
+    {
+        var cost = BatchCost.FixedPlusPerItem(fixedMs: 5, perItemMs: 0.5);
+
+        Assert.Equal(5.5, cost.Ms(1), 9);
+        Assert.Equal(21, cost.Ms(32), 9);
+        Assert.Equal(8, cost.Ms(6), 9);       // between rows 4 and 8, still on the same line
+        Assert.Equal(128, cost.MaxBatchSize);
+        Assert.Throws<ArgumentOutOfRangeException>(() => BatchCost.FixedPlusPerItem(-1, 0.5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => BatchCost.FixedPlusPerItem(5, 0));
+    }
+
     // A request that arrives exactly at the deadline goes to the next batch.
     // N = 5, T = 5 ms, 1 ms per batch: 0 runs 5-6; 5 waits from 5 to its own deadline at 10, finishes at 11.
     [Fact]
