@@ -3,7 +3,7 @@
 
 **Tracks:** Concurrency (bounded queue, one reader loop, timers, a completion slot per caller), hashing (a frozen dictionary of model -> batcher)
 **Code:** `src/DynamicBatching/`. **Tests:** 61, run with `dotnet test`. **Experiments:** `experiments/`
-**Book:** this topic will become a chapter of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems), with the step-by-step walkthrough and the design decisions.
+**Book:** a guided version, with worked examples, the design decisions and when a wait pays, is Chapter 7 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
 This is learning code, not production code. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
 

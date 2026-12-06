@@ -4,6 +4,7 @@
 **Tracks:** Graphs (strongly connected components, Tarjan, Kosaraju, condensation DAG, topological sort)
 **Reading time:** about 30 minutes, longer if you try it yourself first
 **Code:** `src/LearningPath/`. **Tests:** 65, run with `dotnet test`. **Benchmark:** `benchmarks/`
+**Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 6 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
 ---
 
