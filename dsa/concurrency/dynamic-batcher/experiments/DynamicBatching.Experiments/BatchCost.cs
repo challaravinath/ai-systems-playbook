@@ -33,6 +33,20 @@ public sealed class BatchCost
         (16, 2.06), (24, 3.02), (32, 3.89), (64, 7.57), (128, 15.21),
     ]);
 
+    // A what-if table, not a measurement: every batch costs a fixed time plus a time per item, at
+    // sizes 1, 2, 4 ... 128. Used to ask whether a wait T ever pays when the fixed part is large.
+    public static BatchCost FixedPlusPerItem(double fixedMs, double perItemMs)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(fixedMs);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(perItemMs);
+        var rows = new List<(int, double)>();
+        for (int size = 1; size <= 128; size *= 2)
+        {
+            rows.Add((size, fixedMs + perItemMs * size));
+        }
+        return new BatchCost($"what-if: {fixedMs} ms per batch + {perItemMs} ms per item", rows);
+    }
+
     public string Name { get; }
     public int MaxBatchSize => _rows[^1].Size;
 

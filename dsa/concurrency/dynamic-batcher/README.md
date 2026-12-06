@@ -2,7 +2,7 @@
 ### Send a batch at N requests or when the oldest has waited T, whichever comes first
 
 **Tracks:** Concurrency (bounded queue, one reader loop, timers, a completion slot per caller), hashing (a frozen dictionary of model -> batcher)
-**Code:** `src/DynamicBatching/`. **Tests:** 59, run with `dotnet test`. **Experiments:** `experiments/`
+**Code:** `src/DynamicBatching/`. **Tests:** 61, run with `dotnet test`. **Experiments:** `experiments/`
 **Book:** this topic will become a chapter of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems), with the step-by-step walkthrough and the design decisions.
 
 This is learning code, not production code. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
@@ -67,7 +67,7 @@ Batching buys about 5x. Past 64 it stops helping.
 
 That isn't true for every model. Clipper found that the gain depends on "the ratio of the fixed cost for sending a batch to the variable cost of increasing the size of a batch." For one model, "a 2ms batch delay provides a 3.3x improvement in throughput", and "Delayed batching provides no increase in throughput for the Spark SVM" [7]. My runs are one model, one GPU, one cost curve.
 
-On the busiest hour of the Azure trace sped up 10x, N = 32 with T = 0 had a p99 of 2.05 ms against 7.23 ms with no batching. All four experiments are in `experiments/results/results.md`.
+On the busiest hour of the Azure trace sped up 10x, N = 32 with T = 0 had a p99 of 2.05 ms against 7.23 ms with no batching. All five experiments are in `experiments/results/results.md`.
 
 ### 2. Does the real clock honour T? (measured)
 

@@ -64,9 +64,9 @@ void Line(string text = "")
     report.AppendLine(text);
 }
 
-async Task<RunResult> Run(string experiment, string arrivalsName, double rate, int n, double tMs, long[] arrivals)
+async Task<RunResult> Run(string experiment, string arrivalsName, double rate, int n, double tMs, long[] arrivals, BatchCost? batchCost = null)
 {
-    var r = await Experiment.RunAsync(cost, n, TimeSpan.FromMilliseconds(tMs), arrivals);
+    var r = await Experiment.RunAsync(batchCost ?? cost, n, TimeSpan.FromMilliseconds(tMs), arrivals);
     csv.AppendLine($"{experiment},{arrivalsName},{rate:0.#},{n},{tMs},{r.Requests},{r.Batches},{r.MeanBatch:0.00},{r.P50Ms:0.000},{r.P99Ms:0.000},{r.MaxMs:0.000},{r.ThroughputPerSecond:0},{r.GpuBusyPercent:0.0}");
     return r;
 }
@@ -149,6 +149,37 @@ if (tracePath is not null)
         {
             double rate = hour.Times.Length / 3600.0 * speed;
             Line(Row(n, t, await Run("4-azure", $"azure-x{speed}", rate, n, t, times), rate));
+        }
+    }
+}
+
+// 5. What-if costs: does a wait ever pay when every batch has a large fixed cost?
+// Not measured. The time per item, 0.118 ms, is the slope of NVIDIA's BERT Base rows from 32 to 128
+// ((15.21 - 3.89) / 96). A fixed cost of 0.5 ms is close to that table's own; 5 and 20 ms are what-ifs.
+// Loads are given as a share of what batches of one could serve, 1 / cost(1).
+Line();
+Line("## 5. What if each batch has a large fixed cost? (what-if costs, not measured)");
+Line();
+Line("Cost of a batch of b = fixed + 0.118 ms x b. 0.118 ms is the slope of NVIDIA's BERT Base rows from 32 to 128.");
+Line("N = 32. Load is a share of what batches of one can serve. T is a share of the fixed cost.");
+foreach (double fixedMs in new[] { 0.5, 5, 20 })
+{
+    var whatIf = BatchCost.FixedPlusPerItem(fixedMs, 0.118);
+    double oneAtATime = 1000 / whatIf.Ms(1);
+    Line();
+    Line($"**Fixed cost {fixedMs} ms** (batches of one can serve {oneAtATime:N0} requests/s)");
+    Line();
+    Line("| Load | Load (req/s) | T (ms) | Mean batch | p50 (ms) | p99 (ms) | GPU busy |");
+    Line("|---|---|---|---|---|---|---|");
+    foreach (double share in new[] { 0.3, 0.6, 0.9, 1.5 })
+    {
+        double rate = share * oneAtATime;
+        var arrivals = Arrivals.Poisson(rate, Requests, Seed);
+        foreach (double tShare in new[] { 0, 0.1, 0.25, 0.5, 1 })
+        {
+            double tMs = tShare * fixedMs;
+            var r = await Run("5-what-if", $"fixed-{fixedMs}ms", rate, 32, tMs, arrivals, whatIf);
+            Line($"| {share:0%} | {rate:N0} | {tMs:0.##} | {r.MeanBatch:0.00} | {r.P50Ms:0.00} | {r.P99Ms:0.00} | {r.GpuBusyPercent:0}% |");
         }
     }
 }
