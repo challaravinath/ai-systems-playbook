@@ -3,7 +3,7 @@
 
 **Tracks:** Heaps (size-k min-heap, heapify and pop), selection (quickselect), numerically stable softmax
 **Code:** `src/TokenSampling/TopK.cs`, `src/TokenSampling/Sampler.cs`. **Tests:** 67, run with `dotnet test`
-**Book:** this topic will become a chapter of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems), with the step-by-step walkthrough and the design decisions.
+**Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 5 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
 This one is short on purpose: the problem, what I built, what I measured, and what I assumed.
 
