@@ -21,6 +21,14 @@ using VectorSearch.Experiments;
 //
 // Timing: first 1,000 queries, one at a time, one thread pinned to a fastest-class core at high priority (CpuPin),
 // 50 warm-up queries, Stopwatch; 3 repeats with A and B interleaved; median and spread = (max - min) / median.
+//
+// HNSW (Part B): add --index hnsw. Parts: time-exact (as above), then one fresh process per build setting:
+//   hnsw M E    build with M and efConstruction E (timed; memory measured), then pinned timing for every efSearch
+//               (mean, p50, p95, p99), then recall@10 and distances per query over all queries (parallel)
+// --configs "16:100,32:200" picks the build settings (default: M 8, 16, 32 x efConstruction 100, 200).
+// --n N uses only the first N base vectors; the answer key is then computed by exact search (the shipped one is for 1M).
+// Sanity check (ours, reported, not a gate): ns per distance for HNSW vs exact search. HNSW jumps around memory, so
+// it should cost more per distance than exact's straight scan, but not wildly more; a big gap means look before trusting.
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 const int K = 10, Seed = 1, WarmUp = 50, Repeats = 3;
@@ -31,7 +39,13 @@ string folder = args[0];
 string outDir = Arg("--out") ?? Path.Combine(AppContext.BaseDirectory, "results");
 string machine = Arg("--machine") ?? "not given";
 bool quick = args.Contains("--quick");
-string mode = Arg("--part") ?? "driver";
+bool hnsw = Arg("--index") == "hnsw";
+int baseLimit = Arg("--n") is { } nArg ? int.Parse(nArg) : int.MaxValue;
+(int M, int EfC)[] hnswConfigs = Arg("--configs") is { } cfg
+    ? cfg.Split(',').Select(c => c.Split(':')).Select(c => (int.Parse(c[0]), int.Parse(c[1]))).ToArray()
+    : [(8, 100), (8, 200), (16, 100), (16, 200), (32, 100), (32, 200)];
+int[] efSearches = [10, 16, 32, 64, 128, 256, 512];
+string mode = Arg("--part") ?? (hnsw ? "hnsw-driver" : "driver");
 int[] nlists = quick ? [256] : [256, 512, 1024, 2048];
 int timedQueries = quick ? 200 : 1000;
 string parts = Path.Combine(outDir, "parts");
@@ -42,6 +56,8 @@ return mode switch
     "recall" => RunRecall(),
     "time-exact" => RunTimeExact(),
     "time" => RunTime(int.Parse(Arg("--nlist")!)),
+    "hnsw" => RunHnsw(int.Parse(Arg("--m")!), int.Parse(Arg("--efc")!)),
+    "hnsw-driver" => RunHnswDriver(),
     _ => RunDriver(),
 };
 
@@ -201,13 +217,114 @@ int RunTime(int nlist)
     return 0;
 }
 
+// ---------- HNSW (Part B) ----------
+int RunHnswDriver()
+{
+    var total = Stopwatch.StartNew();
+    var common = new List<string> { folder, "--out", outDir, "--index", "hnsw" };
+    if (quick) common.Add("--quick");
+    if (baseLimit != int.MaxValue) common.AddRange(["--n", baseLimit.ToString()]);
+
+    Child([.. common, "--part", "time-exact"]);
+    foreach (var (m, efc) in hnswConfigs) Child([.. common, "--part", "hnsw", "--m", m.ToString(), "--efc", efc.ToString()]);
+
+    var exact = File.ReadAllLines(Path.Combine(parts, "exact.csv"))[1].Split(',');
+    double exactMs = double.Parse(exact[1]);
+    int n = int.Parse(File.ReadAllText(Path.Combine(parts, "hnsw-n.txt")).Trim());
+    double exactNsPerDistance = exactMs * 1e6 / n;
+
+    var md = new StringBuilder();
+    var csv = new StringBuilder("m,ef_construction,ef_search,recall_at_10,distances_per_query,ms_mean,ms_p50,ms_p95,ms_p99,spread_mean,ns_per_distance\n");
+    md.AppendLine("# HNSW on SIFT: recall@10, work and time vs efSearch").AppendLine();
+    md.AppendLine($"Run {DateTime.Now:yyyy-MM-dd HH:mm}. Machine: {machine}, {Environment.ProcessorCount} logical processors, {RuntimeInformation.OSDescription}, {RuntimeInformation.FrameworkDescription}, Vector<float>.Count = {Vector<float>.Count}.");
+    md.AppendLine($"Data: SIFT1M (TEXMEX, CC0), first {n:N0} base vectors x 128{(n < 1_000_000 ? " (answer key computed by exact search)" : " (shipped ground truth)")}, queries {(quick ? "first 1,000" : "10,000")}. Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded.");
+    md.AppendLine($"Time: first {timedQueries:N0} queries, one at a time, pinned, {WarmUp} warm-up, each query timed on its own; mean, p50, p95, p99 are medians over {Repeats} repeats; spread = (max - min) / median of the mean. Each build setting ran in its own fresh process.").AppendLine();
+    md.AppendLine($"**Exact search:** {exactMs:F3} ms per query = {exactNsPerDistance:F1} ns per distance (straight scan).").AppendLine();
+
+    foreach (var (m, efc) in hnswConfigs)
+    {
+        string tag = $"{m}-{efc}";
+        md.AppendLine($"## M = {m}, efConstruction = {efc}").AppendLine();
+        md.AppendLine(File.ReadAllText(Path.Combine(parts, $"hnsw-meta-{tag}.txt")).Trim()).AppendLine();
+        md.AppendLine("| efSearch | recall@10 | distances/query | mean ms (spread) | p50 | p95 | p99 | ns/distance (exact: " + $"{exactNsPerDistance:F1}" + ") |");
+        md.AppendLine("|---|---|---|---|---|---|---|---|");
+        foreach (var r in File.ReadAllLines(Path.Combine(parts, $"hnsw-{tag}.csv")).Skip(1).Select(l => l.Split(',')))
+        {
+            double ef = double.Parse(r[0]), recall = double.Parse(r[1]), dist = double.Parse(r[2]);
+            double mean = double.Parse(r[3]), p50 = double.Parse(r[4]), p95 = double.Parse(r[5]), p99 = double.Parse(r[6]), spread = double.Parse(r[7]);
+            double nsPerDistance = mean * 1e6 / dist;
+            md.AppendLine($"| {ef} | {recall:F4} | {dist:F0} | {mean:F3} ({spread:P0}{Flag(spread)}) | {p50:F3} | {p95:F3} | {p99:F3} | {nsPerDistance:F1} |");
+            csv.AppendLine($"{m},{efc},{r[0]},{r[1]},{r[2]},{r[3]},{r[4]},{r[5]},{r[6]},{r[7]},{nsPerDistance:F2}");
+        }
+        md.AppendLine();
+    }
+    md.AppendLine($"Total run time {total.Elapsed.TotalMinutes:F1} min.");
+    File.WriteAllText(Path.Combine(outDir, "results-hnsw.md"), md.ToString());
+    File.WriteAllText(Path.Combine(outDir, "results-hnsw.csv"), csv.ToString());
+    Log($"wrote {Path.Combine(outDir, "results-hnsw.md")}; total {total.Elapsed.TotalMinutes:F1} min");
+    return 0;
+}
+
+int RunHnsw(int m, int efc)
+{
+    var (_, baseSet, queries, truth) = Load();
+    File.WriteAllText(Path.Combine(parts, "hnsw-n.txt"), baseSet.Count.ToString());
+
+    // Memory: managed heap after full collections, before and after the build. The difference is the graph,
+    // the level table and the per-thread search scratch; the base vectors are counted before. Peak working set
+    // is the whole process (runtime, base vectors, graph) at its highest so far.
+    long heapBefore = GC.GetTotalMemory(forceFullCollection: true);
+    var sw = Stopwatch.StartNew();
+    var index = HnswIndex.Build(baseSet, Metric.SquaredL2, m, efc, Seed);
+    double buildS = sw.Elapsed.TotalSeconds;
+    long heapAfter = GC.GetTotalMemory(forceFullCollection: true);
+    long peakWorkingSet = Process.GetCurrentProcess().PeakWorkingSet64;
+    long layer0Bytes = (long)baseSet.Count * (1 + 2 * m) * sizeof(int);
+    var g = index.Graph;
+    long links0 = 0;
+    for (int i = 0; i < g.Count; i++) links0 += g.Neighbors(i, 0).Length;
+    File.WriteAllText(Path.Combine(parts, $"hnsw-meta-{m}-{efc}.txt"),
+        $"Build: {buildS:F1} s ({buildS / 60:F1} min). Index memory (managed heap added by the build): {(heapAfter - heapBefore) / 1048576.0:F1} MB; layer-0 array alone {layer0Bytes / 1048576.0:F1} MB (computed). " +
+        $"Base vectors {(long)baseSet.Count * baseSet.Dimension * 4 / 1048576.0:F1} MB. Process peak working set {peakWorkingSet / 1048576.0:F0} MB. " +
+        $"Top layer {g.MaxLevel}; layer-0 links per node {(double)links0 / g.Count:F2} (limit {2 * m}).");
+    Log($"hnsw M {m} efC {efc}: build {buildS:F1} s, heap +{(heapAfter - heapBefore) / 1048576.0:F1} MB");
+
+    var rows = new StringBuilder("ef_search,recall_at_10,distances_per_query,ms_mean,ms_p50,ms_p95,ms_p99,spread_mean\n");
+    foreach (int ef in efSearches)
+    {
+        int e = ef;
+        var runs = new LatencySummary[Repeats];
+        CpuPin.RunPinned(() =>
+        {
+            for (int r = 0; r < Repeats; r++)
+                runs[r] = Latency.Summarize(Latency.Measure(q => index.Search(queries[q], K, e, out _), WarmUp, timedQueries));
+        });
+        long distSum = 0;
+        var perQuery = new double[queries.Count];
+        Parallel.For(0, queries.Count, q =>
+        {
+            var found = index.Search(queries[q], K, e, out int d);
+            Interlocked.Add(ref distSum, d);
+            perQuery[q] = Recall.AtK(found, truth[q], K);
+        });
+        var means = runs.Select(x => x.Mean).ToArray();
+        rows.AppendLine($"{ef},{perQuery.Average():F4},{(double)distSum / queries.Count:F1},{Median(means):F4},{Median(runs.Select(x => x.P50).ToArray()):F4},{Median(runs.Select(x => x.P95).ToArray()):F4},{Median(runs.Select(x => x.P99).ToArray()):F4},{Spread(means):F4}");
+        Log($"hnsw M {m} efC {efc} ef {ef,3}: recall {perQuery.Average():F4}, {(double)distSum / queries.Count:F0} distances, mean {Median(means):F3} ms, p99 {Median(runs.Select(x => x.P99).ToArray()):F3} ms");
+    }
+    File.WriteAllText(Path.Combine(parts, $"hnsw-{m}-{efc}.csv"), rows.ToString());
+    return 0;
+}
+
 // ---------- helpers ----------
 (VectorSet Learn, VectorSet Base, VectorSet Queries, IdRows Truth) Load()
 {
     var learn = Texmex.ReadFvecs(Path.Combine(folder, "sift_learn.fvecs"));
-    var baseSet = Texmex.ReadFvecs(Path.Combine(folder, "sift_base.fvecs"));
+    var baseSet = Texmex.ReadFvecs(Path.Combine(folder, "sift_base.fvecs"), baseLimit);
     var queries = Texmex.ReadFvecs(Path.Combine(folder, "sift_query.fvecs"), quick ? 1000 : int.MaxValue);
-    var truth = Texmex.ReadIvecs(Path.Combine(folder, "sift_groundtruth.ivecs"), queries.Count);
+    // The shipped ground truth is for all 1,000,000 base vectors. On a slice, compute the answer key by exact search.
+    var truth = baseSet.Count == 1_000_000
+        ? Texmex.ReadIvecs(Path.Combine(folder, "sift_groundtruth.ivecs"), queries.Count)
+        : AnswerKey.Compute(baseSet, queries, K);
     return (learn, baseSet, queries, truth);
 }
 
