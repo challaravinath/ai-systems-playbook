@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace VectorSearch.Experiments;
 
@@ -14,7 +15,8 @@ public sealed class IdRows(int[] data, int width)
 /// Reads the TEXMEX .fvecs and .ivecs files (SIFT1M and friends, http://corpus-texmex.irisa.fr/).
 /// Format, from that page: "The vectors are stored in raw little endian. Each vector takes 4+d*4 bytes for
 /// .fvecs and .ivecs formats": a 4-byte int d, then d values (float for .fvecs, int for .ivecs).
-/// Every row must repeat the same d, or the file is rejected.
+/// Every row must repeat the same d, or the file is rejected. The writers produce the same format, so data we
+/// generate ourselves loads through the same reader as SIFT1M.
 /// </summary>
 public static class Texmex
 {
@@ -28,6 +30,45 @@ public static class Texmex
     {
         var (values, d) = Read<int>(path, maxRows);
         return new IdRows(values, d);
+    }
+
+    public static void WriteFvecs(string path, VectorSet vectors)
+    {
+        ArgumentNullException.ThrowIfNull(vectors);
+        Write(path, vectors.Count, vectors.Dimension, (i, row) => MemoryMarshal.AsBytes(vectors[i]).CopyTo(row));
+    }
+
+    public static void WriteIvecs(string path, IdRows rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        Write(path, rows.Count, rows.Width, (i, row) => MemoryMarshal.AsBytes(rows[i]).CopyTo(row));
+    }
+
+    /// <summary>Rows and dimension from the file's length and first row, without reading the values.</summary>
+    public static (long Rows, int Dimension) Shape(string path)
+    {
+        using var file = File.OpenRead(path);
+        if (file.Length == 0) return (0, 1);
+        Span<byte> head = stackalloc byte[4];
+        file.ReadExactly(head);
+        int d = BinaryPrimitives.ReadInt32LittleEndian(head);
+        if (d < 1) throw new InvalidDataException($"{path}: first row says dimension {d}.");
+        return (file.Length / (4 + 4L * d), d);
+    }
+
+    delegate void RowWriter(int row, Span<byte> values);
+
+    static void Write(string path, int rows, int d, RowWriter fill)
+    {
+        if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("The files are little endian; this writer copies bytes as they are.");
+        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        var buffer = new byte[4 + 4 * d];
+        BinaryPrimitives.WriteInt32LittleEndian(buffer, d);
+        for (int i = 0; i < rows; i++)
+        {
+            fill(i, buffer.AsSpan(4));
+            file.Write(buffer);
+        }
     }
 
     static (T[] Values, int Dimension) Read<T>(string path, int maxRows) where T : unmanaged

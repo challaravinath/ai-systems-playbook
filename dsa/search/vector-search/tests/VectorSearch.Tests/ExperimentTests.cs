@@ -74,6 +74,23 @@ public class ExperimentTests
     }
 
     [Fact]
+    public void WritesTheSameBytesTheReaderReads()
+    {
+        string fvecs = Path.Combine(Path.GetTempPath(), $"vs-{Guid.NewGuid():N}.fvecs");
+        string ivecs = Path.Combine(Path.GetTempPath(), $"vs-{Guid.NewGuid():N}.ivecs");
+        try
+        {
+            Texmex.WriteFvecs(fvecs, new VectorSet([1f, 2f, 3f, 4f, 5f, 6f], 3));
+            Texmex.WriteIvecs(ivecs, new IdRows([7, 8, 9, 10, 11, 12], 2));
+            Assert.Equal(Rows(3, [1f, 2f, 3f], [4f, 5f, 6f]), File.ReadAllBytes(fvecs));
+            Assert.Equal(Rows(2, [7, 8], [9, 10], [11, 12]), File.ReadAllBytes(ivecs));
+            Assert.Equal((2L, 3), Texmex.Shape(fvecs));
+            Assert.Equal((3L, 2), Texmex.Shape(ivecs));
+        }
+        finally { File.Delete(fvecs); File.Delete(ivecs); }
+    }
+
+    [Fact]
     public void RecallCountsTrueNeighboursInTheFirstK()
     {
         Neighbor[] found = [new(5, 0), new(9, 1), new(2, 2), new(7, 3)];
