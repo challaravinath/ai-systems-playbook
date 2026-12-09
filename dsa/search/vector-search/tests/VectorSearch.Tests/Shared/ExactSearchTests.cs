@@ -1,3 +1,4 @@
+using static VectorSearch.Tests.SevenPointExample;
 using VectorSearch;
 
 namespace VectorSearch.Tests;
@@ -5,8 +6,6 @@ namespace VectorSearch.Tests;
 public class ExactSearchTests
 {
     // The seven-point example from the brief: A(1,1) B(2,1) C(1,2) G(4,4) D(8,8) E(9,8) F(8,9), ids 0..6 in that order.
-    static readonly VectorSet SevenPoints = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
-    const int A = 0, B = 1, C = 2, G = 3, D = 4, E = 5, F = 6;
 
     [Fact]
     public void SevenPointExampleNearestIsG()

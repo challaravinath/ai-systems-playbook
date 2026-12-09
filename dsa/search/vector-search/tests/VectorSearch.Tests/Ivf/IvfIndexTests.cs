@@ -1,12 +1,10 @@
+using static VectorSearch.Tests.SevenPointExample;
 using VectorSearch;
 
 namespace VectorSearch.Tests;
 
 public class IvfIndexTests
 {
-    // The seven-point example: A(1,1) B(2,1) C(1,2) G(4,4) D(8,8) E(9,8) F(8,9), ids 0..6.
-    static readonly VectorSet SevenPoints = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
-    const int A = 0, B = 1, C = 2, G = 3, D = 4, E = 5, F = 6;
 
     /// <summary>k-means started from A and D: lists {A,B,C,G} with centroid (2,2) and {D,E,F} with centroid (8.33,8.33).</summary>
     static IvfIndex SevenPointIndex()
