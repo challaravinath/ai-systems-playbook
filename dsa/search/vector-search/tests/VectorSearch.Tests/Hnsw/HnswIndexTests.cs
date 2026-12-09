@@ -21,7 +21,8 @@ public class HnswIndexTests
     [InlineData(3)]
     public void Uniform_data_recall_at_10_is_high_and_grows_with_ef(int seed)
     {
-        // Measured: ef 10 about 0.79, ef 32 about 0.96, ef 64 about 0.99, with about 155 / 307 / 490 distances.
+        // Measured (heuristic, the default): ef 10 0.785-0.806, ef 64 0.995-0.998, about 151 / 506 distances.
+        // Simple selection gave 0.785-0.791 and 0.988-0.992 with about 153 / 490.
         var data = TestData.Uniform(2000, 16, seed);
         var queries = TestData.Uniform(200, 16, seed + 100);
         var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed);
@@ -33,8 +34,8 @@ public class HnswIndexTests
         Assert.True(r10 < r64, $"ef 10 {r10} vs ef 64 {r64}");
         Assert.True(d10 < d64, $"distances ef 10 {d10} vs ef 64 {d64}");
         Assert.True(d64 < 0.35 * data.Count, $"{d64} distances per query; exact search does {data.Count}");
-        // Not always all: seeds 2 and 3 leave 3 of 2,000 nodes with no path on layer 0 (their incoming links
-        // were cut when neighbours were trimmed to their nearest). Measured, not assumed.
+        // Heuristic: all 2,000 reachable on seeds 1-3. Simple selection left 3 of 2,000 with no path on seeds 2
+        // and 3 (their incoming links were cut in trims), so the bound stays at 99%. Measured, not assumed.
         Assert.True(TestData.ReachableOnLayer0(index.Graph) >= 0.99 * data.Count);
     }
 
@@ -44,7 +45,7 @@ public class HnswIndexTests
     [InlineData(3)]
     public void Data_with_many_ties_is_found_too(int seed)
     {
-        // Values 0..3 only: many equal distances. Measured recall 1.000 at ef 64.
+        // Values 0..3 only: many equal distances. Measured recall 0.9995-1.000 at ef 64 (simple: 1.000).
         var data = TestData.Ties(2000, 8, seed);
         var queries = TestData.Ties(200, 8, seed + 100);
         var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed);
@@ -76,7 +77,7 @@ public class HnswIndexTests
         // ef 64 0.909 / 0.842 / 0.906 / 0.721 / 0.891 (uniform data: 0.99). PR 4's heuristic is meant to fix
         // this; this test pins the problem.
         var (data, queries) = TestData.Clustered(2000, 200, 16, clusters: 20, spread: 0.5, seed);
-        var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed);
+        var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed, NeighborSelection.Simple);
         Assert.True(TestData.ReachableOnLayer0(index.Graph) < data.Count);
         Assert.True(TestData.Measure(index, data, queries, 10, ef: 64).Recall < 0.93);
     }
@@ -108,7 +109,7 @@ public class HnswIndexTests
     public void The_descent_brings_the_start_point_nearer_than_the_entry_point()
     {
         // Upper layers exist to give layer 0 a good start. Measured, not assumed: on 200 queries the start
-        // point after the descent is nearer than the top entry point for 198 of 200 (seed 1).
+        // point after the descent is nearer than the top entry point for 197 of 200 (seed 1, heuristic; 198 with simple).
         var data = TestData.Uniform(2000, 16, 1);
         var queries = TestData.Uniform(200, 16, 101);
         var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed: 1);
