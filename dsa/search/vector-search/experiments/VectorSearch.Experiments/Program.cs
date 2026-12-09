@@ -211,13 +211,9 @@ int RunTime(int nlist)
     return (learn, baseSet, queries, truth);
 }
 
-double TimePerQuery(Func<int, Neighbor[]> search)
-{
-    for (int q = 0; q < WarmUp; q++) search(q);
-    var sw = Stopwatch.StartNew();
-    for (int q = 0; q < timedQueries; q++) search(q);
-    return sw.Elapsed.TotalMilliseconds / timedQueries;
-}
+// Mean ms per query. Each query is timed on its own (Latency.Measure); the mean of those is the same work as
+// timing the whole batch, plus about two Stopwatch reads per query.
+double TimePerQuery(Func<int, Neighbor[]> search) => Latency.Summarize(Latency.Measure(search, WarmUp, timedQueries)).Mean;
 
 static double Median(double[] xs) { var s = xs.Order().ToArray(); return s.Length % 2 == 1 ? s[s.Length / 2] : (s[s.Length / 2 - 1] + s[s.Length / 2]) / 2; }
 static double Spread(double[] xs) => (xs.Max() - xs.Min()) / Median(xs);
