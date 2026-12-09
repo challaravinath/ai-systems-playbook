@@ -1,11 +1,13 @@
 using System.Globalization;
 using VectorSearch.Experiments;
 
-// Experiments on SIFT1M. One entry point; each experiment lives in its own class.
+// Experiments on SIFT1M and generated data. One entry point; each experiment lives in its own class.
 //
 //   IVF (Part A):  dotnet run -c Release --project experiments/VectorSearch.Experiments -- <sift folder> [--out dir] [--machine "cpu name"] [--quick]
 //   HNSW (Part B): add --index hnsw [--configs "16:100,32:200"] [--n N]
 //   Clustered data: <data folder> --part generate [--spread 1.5] writes the generated dataset (see ClusteredData)
+//
+//   IVF vs HNSW:   --part compare --sweeps <folder with both sweeps' csv files> (see HeadToHead)
 //
 // A driver starts every timed part in a fresh process of this program (see ChildRunner) and writes the report.
 
@@ -23,6 +25,8 @@ return s.Mode switch
     "time-exact" => ExactBaseline.Run(s),
     "hnsw-driver" => HnswExperiment.RunDriver(s),
     "generate" => ClusteredData.Generate(s),
+    "compare" => HeadToHead.RunDriver(s),
+    "compare-target" => HeadToHead.RunTarget(s, double.Parse(s.Arg("--target")!)),
     "hnsw" => HnswExperiment.RunPart(s, int.Parse(s.Arg("--m")!), int.Parse(s.Arg("--efc")!)),
     _ => throw new ArgumentException($"Unknown --part \"{s.Mode}\". {ExperimentSettings.Usage}"),
 };
