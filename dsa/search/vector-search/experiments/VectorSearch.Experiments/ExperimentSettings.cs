@@ -4,8 +4,9 @@ namespace VectorSearch.Experiments;
 /// The command line of the experiments program, parsed once. Every run part reads its settings from here and
 /// child processes get the same settings back through <see cref="ChildArgs"/>.
 ///
-///   &lt;folder with sift_*.fvecs&gt; [--out dir] [--machine "cpu name"] [--quick] [--index hnsw]
+///   &lt;data folder&gt; [--data name] [--out dir] [--machine "cpu name"] [--quick] [--index hnsw]
 ///   [--configs "16:100,32:200"] [--n N] [--part ...]
+/// --data picks the files {name}_*.fvecs in the folder (default sift, see <see cref="Dataset"/>).
 /// </summary>
 public sealed class ExperimentSettings
 {
@@ -21,6 +22,9 @@ public sealed class ExperimentSettings
     readonly string[] args;
 
     public string Folder { get; }
+
+    /// <summary>Which dataset in the folder; reports for anything but SIFT1M get its name in their file names.</summary>
+    public string DataName { get; }
     public string OutDir { get; }
     public string Machine { get; }
     public bool Quick { get; }
@@ -37,10 +41,15 @@ public sealed class ExperimentSettings
     public int TimedQueries => Quick ? 200 : 1000;
     public string PartsDir => Path.Combine(OutDir, "parts");
 
+    /// <summary>"" for SIFT1M (results.md, results-hnsw.md as before), "-name" for any other dataset.</summary>
+    public string ResultsSuffix => DataName == Dataset.Sift ? "" : $"-{DataName}";
+
     ExperimentSettings(string[] args)
     {
         this.args = args;
         Folder = args[0];
+        DataName = Arg("--data") ?? Dataset.Sift;
+        if (!DataName.All(char.IsAsciiLetterOrDigit)) throw new ArgumentException($"--data must be letters and digits only, got \"{DataName}\".");
         OutDir = Arg("--out") ?? Path.Combine(AppContext.BaseDirectory, "results");
         Machine = Arg("--machine") ?? "not given";
         Quick = args.Contains("--quick");
@@ -53,7 +62,7 @@ public sealed class ExperimentSettings
     /// <summary>Null when the command line has no data folder.</summary>
     public static ExperimentSettings? Parse(string[] args) => args.Length < 1 || args[0].StartsWith("--") ? null : new(args);
 
-    public const string Usage = "usage: <sift folder> [--out dir] [--machine name] [--quick] [--index hnsw] [--configs \"M:efC,...\"] [--n N]";
+    public const string Usage = "usage: <data folder> [--data name] [--out dir] [--machine name] [--quick] [--index hnsw] [--configs \"M:efC,...\"] [--n N]";
 
     /// <summary>The value after <paramref name="name"/>, or null.</summary>
     public string? Arg(string name)
@@ -66,6 +75,7 @@ public sealed class ExperimentSettings
     public List<string> ChildArgs()
     {
         var common = new List<string> { Folder, "--out", OutDir };
+        if (DataName != Dataset.Sift) common.AddRange(["--data", DataName]);
         if (Quick) common.Add("--quick");
         if (Hnsw) common.AddRange(["--index", "hnsw"]);
         if (BaseLimit != int.MaxValue) common.AddRange(["--n", BaseLimit.ToString()]);

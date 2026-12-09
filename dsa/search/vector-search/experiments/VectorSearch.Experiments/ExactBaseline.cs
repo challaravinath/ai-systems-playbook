@@ -10,7 +10,7 @@ public static class ExactBaseline
 
     public static int Run(ExperimentSettings s)
     {
-        var data = SiftData.Load(s, withLearn: false);
+        var data = Dataset.Load(s, withLearn: false);
         var exact = new ExactSearch(data.Base, Metric.SquaredL2);
         var runs = Timing.RepeatPinned(q => exact.Search(data.Queries[q], ExperimentSettings.K), s.TimedQueries);
         var means = runs.Select(r => r.Mean).ToArray();
