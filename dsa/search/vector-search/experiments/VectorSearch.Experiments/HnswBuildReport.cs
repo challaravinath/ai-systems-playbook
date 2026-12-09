@@ -22,8 +22,10 @@ public sealed record HnswBuildReport(
     public static HnswBuildReport Measure(VectorSet data, int m, int efConstruction, int seed)
     {
         long heapBefore = GC.GetTotalMemory(forceFullCollection: true);
+        // Pinned like the searches: unpinned, the same build took 5.5 min in one run and 29 min in another.
+        HnswIndex index = null!;
         var sw = Stopwatch.StartNew();
-        var index = HnswIndex.Build(data, Metric.SquaredL2, m, efConstruction, seed);
+        CpuPin.RunPinned(() => index = HnswIndex.Build(data, Metric.SquaredL2, m, efConstruction, seed));
         double seconds = sw.Elapsed.TotalSeconds;
         long heapAfter = GC.GetTotalMemory(forceFullCollection: true);
 

@@ -32,7 +32,7 @@ public static class HnswExperiment
         var csv = new StringBuilder("m,ef_construction,ef_search,recall_at_10,distances_per_query,ms_mean,ms_p50,ms_p95,ms_p99,spread_mean,ns_per_distance\n");
         md.AppendLine("# HNSW on SIFT: recall@10, work and time vs efSearch").AppendLine();
         md.AppendLine(RunInfo.MachineLine(s));
-        md.AppendLine($"Data: SIFT1M (TEXMEX, CC0), first {n:N0} base vectors x 128{(n < 1_000_000 ? " (answer key computed by exact search)" : " (shipped ground truth)")}, queries {(s.Quick ? "first 1,000" : "10,000")}. Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded.");
+        md.AppendLine($"Data: SIFT1M (TEXMEX, CC0), first {n:N0} base vectors x 128{(n < 1_000_000 ? " (answer key computed by exact search)" : " (shipped ground truth)")}, queries {(s.Quick ? "first 1,000" : "10,000")}. Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded on the same pinned core as the searches.");
         md.AppendLine($"Time: first {s.TimedQueries:N0} queries, one at a time, pinned, {ExperimentSettings.WarmUp} warm-up, each query timed on its own; mean, p50, p95, p99 are medians over {ExperimentSettings.Repeats} repeats; spread = (max - min) / median of the mean, above {ExperimentSettings.SpreadLimit:P0} marked *. Each build setting ran in its own fresh process.").AppendLine();
         md.AppendLine($"**Exact search:** {exactMs:F3} ms per query = {exactNsPerDistance:F1} ns per distance (straight scan).").AppendLine();
 
