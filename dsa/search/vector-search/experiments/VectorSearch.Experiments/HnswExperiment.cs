@@ -4,7 +4,7 @@ using System.Text;
 namespace VectorSearch.Experiments;
 
 /// <summary>
-/// HNSW on SIFT (Part B): for each build setting (M, efConstruction), build time and memory, then recall@10,
+/// HNSW on a dataset (Part B): for each build setting (M, efConstruction), build time and memory, then recall@10,
 /// distances and time (mean, p50, p95, p99) for every efSearch.
 ///
 /// Parts, each in a fresh process (see <see cref="ChildRunner"/>): time-exact (<see cref="ExactBaseline"/>),
@@ -30,18 +30,18 @@ public static class HnswExperiment
 
         var md = new StringBuilder();
         var csv = new StringBuilder("m,ef_construction,ef_search,recall_at_10,distances_per_query,ms_mean,ms_p50,ms_p95,ms_p99,spread_mean,ns_per_distance\n");
-        md.AppendLine("# HNSW on SIFT: recall@10, work and time vs efSearch").AppendLine();
+        md.AppendLine($"# HNSW on {Dataset.Title(s)}: recall@10, work and time vs efSearch").AppendLine();
         md.AppendLine(RunInfo.MachineLine(s));
-        md.AppendLine($"Data: SIFT1M (TEXMEX, CC0), first {n:N0} base vectors x 128{(n < 1_000_000 ? " (answer key computed by exact search)" : " (shipped ground truth)")}, queries {(s.Quick ? "first 1,000" : "10,000")}. Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded on the same pinned core as the searches.");
+        md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded on the same pinned core as the searches.");
         md.AppendLine($"Time: first {s.TimedQueries:N0} queries, one at a time, pinned, {ExperimentSettings.WarmUp} warm-up, each query timed on its own; mean, p50, p95, p99 are medians over {ExperimentSettings.Repeats} repeats; spread = (max - min) / median of the mean, above {ExperimentSettings.SpreadLimit:P0} marked *. Each build setting ran in its own fresh process.").AppendLine();
         md.AppendLine($"**Exact search:** {exactMs:F3} ms per query = {exactNsPerDistance:F1} ns per distance (straight scan).").AppendLine();
 
         foreach (var (m, efc) in s.HnswConfigs) AppendConfig(s, m, efc, exactNsPerDistance, md, csv);
 
         md.AppendLine($"Total run time {total.Elapsed.TotalMinutes:F1} min.");
-        File.WriteAllText(Path.Combine(s.OutDir, "results-hnsw.md"), md.ToString());
-        File.WriteAllText(Path.Combine(s.OutDir, "results-hnsw.csv"), csv.ToString());
-        ChildRunner.Log($"wrote {Path.Combine(s.OutDir, "results-hnsw.md")}; total {total.Elapsed.TotalMinutes:F1} min");
+        File.WriteAllText(Path.Combine(s.OutDir, $"results-hnsw{s.ResultsSuffix}.md"), md.ToString());
+        File.WriteAllText(Path.Combine(s.OutDir, $"results-hnsw{s.ResultsSuffix}.csv"), csv.ToString());
+        ChildRunner.Log($"wrote {Path.Combine(s.OutDir, $"results-hnsw{s.ResultsSuffix}.md")}; total {total.Elapsed.TotalMinutes:F1} min");
         return 0;
     }
 
@@ -65,7 +65,7 @@ public static class HnswExperiment
 
     public static int RunPart(ExperimentSettings s, int m, int efc)
     {
-        var data = SiftData.Load(s, withLearn: false);
+        var data = Dataset.Load(s, withLearn: false);
         File.WriteAllText(Path.Combine(s.PartsDir, CountFile), data.Base.Count.ToString());
 
         var build = HnswBuildReport.Measure(data.Base, m, efc, Seed);
@@ -87,7 +87,7 @@ public static class HnswExperiment
     }
 
     /// <summary>Recall@10 and distances per query over all queries, in parallel (counting only, not timed).</summary>
-    static (double Recall, double Distances) RecallAndWork(HnswIndex index, SiftData data, int ef)
+    static (double Recall, double Distances) RecallAndWork(HnswIndex index, Dataset data, int ef)
     {
         long distSum = 0;
         var perQuery = new double[data.Queries.Count];

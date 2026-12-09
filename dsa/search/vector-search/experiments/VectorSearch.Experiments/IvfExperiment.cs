@@ -4,7 +4,7 @@ using System.Text;
 namespace VectorSearch.Experiments;
 
 /// <summary>
-/// IVF on SIFT1M: recall@10 and time vs nprobe (Part A, decisions P4-1..P4-6 in the topic doc).
+/// IVF on a dataset: recall@10 and time vs nprobe (Part A, decisions P4-1..P4-6 in the topic doc).
 ///
 /// Parts, each in a fresh process (see <see cref="ChildRunner"/>):
 ///   recall      recall@10 and share scanned for every nlist and nprobe (counting only, run in parallel)
@@ -28,19 +28,19 @@ public static class IvfExperiment
         var (exactRecall, exactMs, exactSpread) = ExactBaseline.Read(s);
         var md = new StringBuilder();
         var csv = new StringBuilder("nlist,nprobe,recall_at_10,scanned_pct,ms_contiguous,spread_contiguous,ms_ids_only,spread_ids_only,time_status\n");
-        md.AppendLine("# IVF on SIFT1M: recall@10 and time vs nprobe").AppendLine();
+        md.AppendLine($"# IVF on {Dataset.Title(s)}: recall@10 and time vs nprobe").AppendLine();
         md.AppendLine(RunInfo.MachineLine(s));
-        md.AppendLine($"Data: SIFT1M (TEXMEX, CC0): base 1,000,000 x 128, learn 100,000, queries 10,000{(s.Quick ? " (quick run: first 1,000)" : "")}. Squared L2, k = {K}. k-means on the learn set, seed {Seed}, at most 20 rounds.");
-        md.AppendLine($"Recall@10 by ids against the shipped ground truth, over all queries. Time: first {s.TimedQueries:N0} queries, one at a time, one thread pinned to a fastest-class core at high priority, {ExperimentSettings.WarmUp} warm-up queries, Stopwatch, median of {ExperimentSettings.Repeats} repeats with A and B interleaved; spread = (max - min) / median, above {ExperimentSettings.SpreadLimit:P0} marked *. Each part ran in its own fresh process (see the note in ChildRunner.cs).");
+        md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}. k-means on the learn set, seed {Seed}, at most 20 rounds.");
+        md.AppendLine($"Recall@10 by ids against the answer key, over all queries. Time: first {s.TimedQueries:N0} queries, one at a time, one thread pinned to a fastest-class core at high priority, {ExperimentSettings.WarmUp} warm-up queries, Stopwatch, median of {ExperimentSettings.Repeats} repeats with A and B interleaved; spread = (max - min) / median, above {ExperimentSettings.SpreadLimit:P0} marked *. Each part ran in its own fresh process (see the note in ChildRunner.cs).");
         md.AppendLine("A = contiguous lists (the index). B = ids only, pointing back into the base set (same results, checked).").AppendLine();
         md.AppendLine($"**Exact search:** recall@10 {exactRecall:F4}, {exactMs:F3} ms per query (spread {exactSpread:P1}{Timing.Flag(exactSpread)}).").AppendLine();
 
         foreach (int nlist in s.Nlists) AppendNlist(s, nlist, exactMs, md, csv);
 
         md.AppendLine($"Total run time {total.Elapsed.TotalMinutes:F1} min.");
-        File.WriteAllText(Path.Combine(s.OutDir, "results.md"), md.ToString());
-        File.WriteAllText(Path.Combine(s.OutDir, "results.csv"), csv.ToString());
-        ChildRunner.Log($"wrote {Path.Combine(s.OutDir, "results.md")}; total {total.Elapsed.TotalMinutes:F1} min");
+        File.WriteAllText(Path.Combine(s.OutDir, $"results{s.ResultsSuffix}.md"), md.ToString());
+        File.WriteAllText(Path.Combine(s.OutDir, $"results{s.ResultsSuffix}.csv"), csv.ToString());
+        ChildRunner.Log($"wrote {Path.Combine(s.OutDir, $"results{s.ResultsSuffix}.md")}; total {total.Elapsed.TotalMinutes:F1} min");
         return 0;
     }
 
@@ -78,7 +78,7 @@ public static class IvfExperiment
 
     public static int RunRecall(ExperimentSettings s)
     {
-        var data = SiftData.Load(s, withLearn: true);
+        var data = Dataset.Load(s, withLearn: true);
         foreach (int nlist in s.Nlists)
         {
             var sw = Stopwatch.StartNew();
@@ -122,7 +122,7 @@ public static class IvfExperiment
 
     public static int RunTime(ExperimentSettings s, int nlist)
     {
-        var data = SiftData.Load(s, withLearn: true);
+        var data = Dataset.Load(s, withLearn: true);
         var km = KMeans.Train(data.Learn!, nlist, Seed);
         var index = IvfIndex.Build(data.Base, km, Metric.SquaredL2);
         var idsOnly = IdsOnlyIvf.Build(data.Base, km);
