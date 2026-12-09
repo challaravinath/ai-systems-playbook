@@ -5,6 +5,7 @@ using VectorSearch.Experiments;
 //
 //   IVF (Part A):  dotnet run -c Release --project experiments/VectorSearch.Experiments -- <sift folder> [--out dir] [--machine "cpu name"] [--quick]
 //   HNSW (Part B): add --index hnsw [--configs "16:100,32:200"] [--n N]
+//   Clustered data: <data folder> --part generate [--spread 1.5] writes the generated dataset (see ClusteredData)
 //
 // A driver starts every timed part in a fresh process of this program (see ChildRunner) and writes the report.
 
@@ -21,6 +22,7 @@ return s.Mode switch
     "time" => IvfExperiment.RunTime(s, int.Parse(s.Arg("--nlist")!)),
     "time-exact" => ExactBaseline.Run(s),
     "hnsw-driver" => HnswExperiment.RunDriver(s),
+    "generate" => ClusteredData.Generate(s),
     "hnsw" => HnswExperiment.RunPart(s, int.Parse(s.Arg("--m")!), int.Parse(s.Arg("--efc")!)),
     _ => throw new ArgumentException($"Unknown --part \"{s.Mode}\". {ExperimentSettings.Usage}"),
 };
