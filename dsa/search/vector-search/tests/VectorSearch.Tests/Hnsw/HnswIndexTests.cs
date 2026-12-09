@@ -1,11 +1,10 @@
+using static VectorSearch.Tests.SevenPointExample;
 namespace VectorSearch.Tests.Hnsw;
 
 // Recall bounds below sit under what this code measured on 2026-12-09 (3 seeds each, recorded in the PR doc),
 // with room for small changes. They catch a broken index, not a 1% drift.
 public class HnswIndexTests
 {
-    static readonly VectorSet SevenPoints = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
-    const int G = 3, D = 4, E = 5;
 
     [Fact]
     public void On_the_seven_point_example_it_finds_G_then_D_then_E()

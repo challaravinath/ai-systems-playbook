@@ -1,12 +1,9 @@
+using static VectorSearch.Tests.SevenPointExample;
 namespace VectorSearch.Tests.Hnsw;
 
 public class LayerSearchTests
 {
-    // The seven-point example: A(1,1) B(2,1) C(1,2) G(4,4) D(8,8) E(9,8) F(8,9), ids 0..6.
     // Query (5.5,5.5): G 4.5 (the true nearest), D 12.5, E 18.5, F 18.5, A 40.5, B 32.5, C 32.5.
-    static readonly VectorSet SevenPoints = new([1, 1, 2, 1, 1, 2, 4, 4, 8, 8, 9, 8, 8, 9], 2);
-    const int A = 0, B = 1, C = 2, G = 3, D = 4, E = 5, F = 6;
-    static readonly float[] Query = [5.5f, 5.5f];
 
     static HnswGraph SevenPointGraph(params (int from, int[] to)[] links)
     {
@@ -28,7 +25,7 @@ public class LayerSearchTests
             (D, [E, F, G]), (E, [D, F]), (F, [D, E]));
         var search = new LayerSearch(7);
 
-        var result = search.Search(g, SevenPoints, Metric.SquaredL2, Query, [Entry(SevenPoints, D, Query)], ef: 1, layer: 0);
+        var result = search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, [Entry(SevenPoints, D, SevenPointQuery)], ef: 1, layer: 0);
 
         // Trace: pop D (12.5). E 18.5 and F 18.5 are worse than D with W full: skipped. G 4.5 is better:
         // added, D dropped. Pop G: its neighbours A, B, C (40.5, 32.5, 32.5) are all worse. C is empty.
@@ -44,15 +41,15 @@ public class LayerSearchTests
             (A, [B, C, G]), (B, [A, C, G]), (C, [A, B, G]), (G, [A, B, C, E]),
             (D, [E, F]), (E, [D, F, G]), (F, [D, E]));
         var search = new LayerSearch(7);
-        var entry = new[] { Entry(SevenPoints, D, Query) };
+        var entry = new[] { Entry(SevenPoints, D, SevenPointQuery) };
 
         // ef = 1: W = {D} is full and E is worse, so E is never explored. A local minimum: same miss as IVF.
-        var one = search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, ef: 1, layer: 0);
+        var one = search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, ef: 1, layer: 0);
         Assert.Equal([new Neighbor(D, 12.5f)], one);
         Assert.Equal(2, search.LastDistanceCount);          // E, F
 
         // ef = 2: W has room, so E goes in; through E the walk finds G. F ties E at 18.5 and loses on id.
-        var two = search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, ef: 2, layer: 0);
+        var two = search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, ef: 2, layer: 0);
         Assert.Equal([new Neighbor(G, 4.5f), new Neighbor(D, 12.5f)], two);
         Assert.Equal(6, search.LastDistanceCount);          // E, F, G, then A, B, C
     }
@@ -60,7 +57,7 @@ public class LayerSearchTests
     [Fact]
     public void It_stops_when_the_nearest_candidate_is_farther_than_the_farthest_result()
     {
-        // Ten points on a line at x = 0..9, each linked to its two neighbours. Query at x = 0.
+        // Ten points on a line at x = 0..9, each linked to its two neighbours. SevenPointQuery at x = 0.
         var line = new VectorSet(Enumerable.Range(0, 10).Select(i => (float)i).ToArray(), 1);
         var g = new HnswGraph(10, 2);
         for (int i = 0; i < 10; i++) g.AddNode(0);
@@ -83,10 +80,10 @@ public class LayerSearchTests
             (A, [B, C, G]), (B, [A, C, G]), (C, [A, B, G]), (G, [A, B, C, D]),
             (D, [E, F, G]), (E, [D, F]), (F, [D, E]));
         var search = new LayerSearch(7);
-        var entry = new[] { Entry(SevenPoints, A, Query) };
+        var entry = new[] { Entry(SevenPoints, A, SevenPointQuery) };
         for (int ef = 1; ef <= 9; ef++)
         {
-            var result = search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, ef, layer: 0);
+            var result = search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, ef, layer: 0);
             Assert.Equal(Math.Min(ef, 7), result.Length);
             for (int i = 1; i < result.Length; i++) Assert.True(KBest.Nearer(result[i - 1], result[i]));
         }
@@ -135,10 +132,10 @@ public class LayerSearchTests
         g.SetNeighbors(D, 0, [E, F]);           // layer 0: D only sees E and F
         g.SetNeighbors(D, 1, [G, A]);           // layer 1: D sees G and A
         var search = new LayerSearch(7);
-        var entry = new[] { Entry(SevenPoints, D, Query) };
+        var entry = new[] { Entry(SevenPoints, D, SevenPointQuery) };
 
-        Assert.Equal([new Neighbor(D, 12.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 1, layer: 0));
-        Assert.Equal([new Neighbor(G, 4.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 1, layer: 1));
+        Assert.Equal([new Neighbor(D, 12.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 1, layer: 0));
+        Assert.Equal([new Neighbor(G, 4.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 1, layer: 1));
     }
 
     [Fact]
@@ -148,10 +145,10 @@ public class LayerSearchTests
             (A, [B, C, G]), (B, [A, C, G]), (C, [A, B, G]), (G, [A, B, C, D]),
             (D, [E, F, G]), (E, [D, F]), (F, [D, E]));
         var search = new LayerSearch(7);
-        var entry = new[] { Entry(SevenPoints, D, Query) };
+        var entry = new[] { Entry(SevenPoints, D, SevenPointQuery) };
         for (int run = 0; run < 3; run++)
         {
-            Assert.Equal([new Neighbor(G, 4.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 1, 0));
+            Assert.Equal([new Neighbor(G, 4.5f)], search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 1, 0));
             Assert.Equal(6, search.LastDistanceCount);
         }
     }
@@ -160,8 +157,8 @@ public class LayerSearchTests
     public void The_same_entry_point_given_twice_counts_once()
     {
         var g = SevenPointGraph((D, [E]), (E, [D]));
-        var e = Entry(SevenPoints, D, Query);
-        var result = new LayerSearch(7).Search(g, SevenPoints, Metric.SquaredL2, Query, [e, e], ef: 5, layer: 0);
+        var e = Entry(SevenPoints, D, SevenPointQuery);
+        var result = new LayerSearch(7).Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, [e, e], ef: 5, layer: 0);
         Assert.Equal([new Neighbor(D, 12.5f), new Neighbor(E, 18.5f)], result);
     }
 
@@ -170,13 +167,13 @@ public class LayerSearchTests
     {
         var g = SevenPointGraph();
         var search = new LayerSearch(7);
-        var entry = new[] { Entry(SevenPoints, D, Query) };
-        Assert.Throws<ArgumentOutOfRangeException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 0, 0));
-        Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, Query, [], 1, 0));
-        Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 1, 1));       // D not on layer 1
+        var entry = new[] { Entry(SevenPoints, D, SevenPointQuery) };
+        Assert.Throws<ArgumentOutOfRangeException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 0, 0));
+        Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, [], 1, 0));
+        Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 1, 1));       // D not on layer 1
         Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, [1f], entry, 1, 0));
         Assert.Throws<ArgumentException>(() => search.Search(g, SevenPoints, Metric.SquaredL2, [float.NaN, 1f], entry, 1, 0));
-        Assert.Throws<ArgumentException>(() => new LayerSearch(3).Search(g, SevenPoints, Metric.SquaredL2, Query, entry, 1, 0));
+        Assert.Throws<ArgumentException>(() => new LayerSearch(3).Search(g, SevenPoints, Metric.SquaredL2, SevenPointQuery, entry, 1, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => new LayerSearch(-1));
     }
 }
