@@ -17,6 +17,12 @@ public static class IvfExperiment
 {
     const int K = ExperimentSettings.K, Seed = ExperimentSettings.Seed;
 
+    /// <summary>Most A may cost per distance, as a multiple of exact search per vector. Healthy runs sit near 1.</summary>
+    public const double MaxCostVsExact = 3.0;
+
+    /// <summary>Queries used to time exact search as the cost reference.</summary>
+    const int ReferenceQueries = 20;
+
     public static int RunDriver(ExperimentSettings s)
     {
         var total = Stopwatch.StartNew();
@@ -31,7 +37,7 @@ public static class IvfExperiment
         md.AppendLine($"# IVF on {Dataset.Title(s)}: recall@10 and time vs nprobe").AppendLine();
         md.AppendLine(RunInfo.MachineLine(s));
         md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}. k-means on the learn set, seed {Seed}, at most 20 rounds.");
-        md.AppendLine($"Recall@10 by ids against the answer key, over all queries. Time: first {s.TimedQueries:N0} queries, one at a time, one thread pinned to a fastest-class core at high priority, {ExperimentSettings.WarmUp} warm-up queries, Stopwatch, median of {ExperimentSettings.Repeats} repeats with A and B interleaved; spread = (max - min) / median, above {ExperimentSettings.SpreadLimit:P0} marked *. Each part ran in its own fresh process (see the note in ChildRunner.cs).");
+        md.AppendLine($"Recall@10 by ids against the answer key, over all queries. {Timing.Method(s.TimedQueries)} A and B timed together. Cost check: A's time per distance (centroids plus vectors scanned) must stay within {MaxCostVsExact}x exact search's time per vector, or the run stops. Each part ran in its own fresh process.");
         md.AppendLine("A = contiguous lists (the index). B = ids only, pointing back into the base set (same results, checked).").AppendLine();
         md.AppendLine($"**Exact search:** recall@10 {exactRecall:F4}, {exactMs:F3} ms per query (spread {exactSpread:P1}{Timing.Flag(exactSpread)}).").AppendLine();
 
@@ -126,23 +132,54 @@ public static class IvfExperiment
         var km = KMeans.Train(data.Learn!, nlist, Seed);
         var index = IvfIndex.Build(data.Base, km, Metric.SquaredL2);
         var idsOnly = IdsOnlyIvf.Build(data.Base, km);
+
+        // The reference for the cost check: exact search on the same data, timed the same way.
+        var exact = new ExactSearch(data.Base, Metric.SquaredL2);
+        var exactRuns = Timing.RepeatPinned(q => exact.Search(data.Queries[q], K), Math.Min(ReferenceQueries, s.TimedQueries));
+        double exactNs = Timing.Median(exactRuns, x => x.Mean) * 1e6 / data.Base.Count;
+        ChildRunner.Log($"time nlist {nlist}: exact search {exactNs:F1} ns per vector (reference for the cost check)");
+
         var rows = new StringBuilder("nprobe,ms_a,spread_a,ms_b,spread_b\n");
         for (int nprobe = 1; nprobe <= nlist; nprobe *= 2)
         {
             int np = nprobe;
             Func<int, Neighbor[]> a = q => index.Search(data.Queries[q], K, np), b = q => idsOnly.Search(data.Queries[q], K, np);
-            var runsA = new double[ExperimentSettings.Repeats];
-            var runsB = new double[ExperimentSettings.Repeats];
-            CpuPin.RunPinned(() =>
+            var runs = Timing.Interleaved([a, b], s.TimedQueries);
+            double msA = Timing.Median(runs[0], x => x.Mean), msB = Timing.Median(runs[1], x => x.Mean);
+            double spA = Timing.Spread(runs[0]), spB = Timing.Spread(runs[1]);
+
+            long distances = 0;
+            Parallel.For(0, s.TimedQueries, q =>
             {
-                for (int r = 0; r < ExperimentSettings.Repeats; r++)      // A and B interleaved, order alternating
-                    if (r % 2 == 0) { runsA[r] = Timing.MeanPerQuery(a, s.TimedQueries); runsB[r] = Timing.MeanPerQuery(b, s.TimedQueries); }
-                    else { runsB[r] = Timing.MeanPerQuery(b, s.TimedQueries); runsA[r] = Timing.MeanPerQuery(a, s.TimedQueries); }
+                index.Search(data.Queries[q], K, np, out int scanned);
+                Interlocked.Add(ref distances, nlist + scanned);
             });
-            rows.AppendLine($"{nprobe},{Timing.Median(runsA):F4},{Timing.Spread(runsA):F4},{Timing.Median(runsB):F4},{Timing.Spread(runsB):F4}");
-            ChildRunner.Log($"time nlist {nlist} nprobe {nprobe,4}: A {Timing.Median(runsA):F3} ms ({Timing.Spread(runsA):P0})  B {Timing.Median(runsB):F3} ms ({Timing.Spread(runsB):P0})");
+            double ratio = CostVsExact(msA, distances / (double)s.TimedQueries, exactNs);
+            rows.AppendLine($"{nprobe},{msA:F4},{spA:F4},{msB:F4},{spB:F4}");
+            ChildRunner.Log($"time nlist {nlist} nprobe {nprobe,4}: A {msA:F3} ms ({spA:P0})  B {msB:F3} ms ({spB:P0})  A cost {ratio:F2}x exact per distance");
+            RequireNearExactCost(ratio, $"nlist {nlist}, nprobe {nprobe}");
         }
         File.WriteAllText(Path.Combine(s.PartsDir, $"time-{nlist}.csv"), rows.ToString());
         return 0;
+    }
+
+    /// <summary>
+    /// A's time per distance over exact search's time per vector. Both run the same distance code and the same
+    /// heap over contiguous rows, so a healthy run is near 1. Distances = the nlist centroids plus the vectors scanned.
+    /// </summary>
+    internal static double CostVsExact(double msPerQuery, double distancesPerQuery, double exactNsPerVector) =>
+        msPerQuery * 1e6 / distancesPerQuery / exactNsPerVector;
+
+    /// <summary>
+    /// Stops the run when A costs more than <see cref="MaxCostVsExact"/> times exact search per distance. On
+    /// 2026-12-10 a harness change left A in unoptimized code at about 6x, and hours of sweeps ran before the
+    /// report-time same-work check could say so; this check says it at the first nprobe.
+    /// </summary>
+    internal static void RequireNearExactCost(double ratio, string where)
+    {
+        if (!(ratio <= MaxCostVsExact))
+            throw new InvalidOperationException(
+                $"IVF cost check failed at {where}: {ratio:F2}x exact search per distance (limit {MaxCostVsExact}x). " +
+                "Same distance code, so the timing is wrong, not the index. Stopping before more times are written.");
     }
 }

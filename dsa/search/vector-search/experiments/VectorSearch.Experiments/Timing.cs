@@ -1,33 +1,100 @@
+using System.Diagnostics;
+using System.Runtime;
+
 namespace VectorSearch.Experiments;
 
 /// <summary>
-/// How every index is timed, so IVF, HNSW and exact search are measured the same way: the first TimedQueries
-/// queries, one at a time, on one thread pinned to a fastest-class core (CpuPin), WarmUp untimed queries
-/// first, each query timed on its own (Latency), Repeats repeats. Reported: medians over the repeats, and
-/// spread = (max - min) / median of the mean.
+/// How every index is timed, so IVF, HNSW and exact search are measured the same way, through one method
+/// (<see cref="Interleaved"/>):
+///   1. Warm-up, not pinned: each search runs in batches of at least 250 ms until two batches in a row agree
+///      within 5% and the JIT compiled no new method during the batch (<see cref="WarmUntilSteady"/>).
+///   2. Timing, pinned to a fastest-class core (CpuPin): the first TimedQueries queries, one at a time, WarmUp
+///      untimed queries first, each query timed on its own (Latency), Repeats repeats, the order of the
+///      searches reversed on every other repeat.
+/// Reported: medians over the repeats, and spread = (max - min) / median of the mean.
+///
+/// Why step 1 is not pinned: .NET first runs a method as quickly compiled, unoptimized code and recompiles it
+/// optimized on a background thread once it is hot. Timed pinned with no such warm-up, IVF scanning every list
+/// took 182 ms per query on SIFT1M; with tiering off (DOTNET_TieredCompilation=0) the same code took 29 ms,
+/// the same as exact search doing the same work (2026-12-10, see the note in ChildRunner.cs).
 /// </summary>
 public static class Timing
 {
-    /// <summary>Repeats of one search, already pinned by the caller.</summary>
-    public static LatencySummary[] Repeat(Func<int, Neighbor[]> search, int timedQueries)
+    public const double SteadyTolerance = 0.05;
+    public const int BatchMs = 250, MinBatchQueries = 5, MaxBatches = 40;
+
+    /// <summary>One line for the reports, saying how the times were taken.</summary>
+    public static string Method(int timedQueries) =>
+        $"Time: each search first warmed up unpinned until two {BatchMs} ms batches agree within {SteadyTolerance:P0} and the JIT compiles nothing new; " +
+        $"then the first {timedQueries:N0} queries, one at a time, one thread pinned to a fastest-class core at high priority, {ExperimentSettings.WarmUp} warm-up queries, " +
+        $"each query timed on its own; medians over {ExperimentSettings.Repeats} repeats, alternating which search goes first; " +
+        $"spread = (max - min) / median of the mean, above {ExperimentSettings.SpreadLimit:P0} marked *.";
+
+    /// <summary>What the warm-up did: batches run, seconds, whether it reached steady, last batch mean.</summary>
+    public readonly record struct WarmUp(int Batches, double Seconds, bool Steady, double LastMeanMs);
+
+    /// <summary>
+    /// Runs <paramref name="search"/> over queries 0..<paramref name="queries"/>-1 (wrapping around) in batches
+    /// until <see cref="IsSteady"/>, or <see cref="MaxBatches"/> batches. Call it unpinned.
+    /// </summary>
+    public static WarmUp WarmUntilSteady(Func<int, Neighbor[]> search, int queries)
     {
-        var runs = new LatencySummary[ExperimentSettings.Repeats];
-        for (int r = 0; r < runs.Length; r++)
-            runs[r] = Latency.Summarize(Latency.Measure(search, ExperimentSettings.WarmUp, timedQueries));
+        ArgumentNullException.ThrowIfNull(search);
+        if (queries < 1) throw new ArgumentOutOfRangeException(nameof(queries), queries, "Must be at least 1.");
+        var clock = Stopwatch.StartNew();
+        double previous = double.NaN;
+        int q = 0;
+        for (int batch = 1; batch <= MaxBatches; batch++)
+        {
+            long compiledBefore = JitInfo.GetCompiledMethodCount();
+            long start = Stopwatch.GetTimestamp();
+            int n = 0;
+            do { search(q); q = (q + 1) % queries; n++; }
+            while (n < MinBatchQueries || Stopwatch.GetElapsedTime(start).TotalMilliseconds < BatchMs);
+            double mean = Stopwatch.GetElapsedTime(start).TotalMilliseconds / n;
+            if (IsSteady(previous, mean, compiledBefore, JitInfo.GetCompiledMethodCount()))
+                return new WarmUp(batch, clock.Elapsed.TotalSeconds, true, mean);
+            previous = mean;
+        }
+        return new WarmUp(MaxBatches, clock.Elapsed.TotalSeconds, false, previous);
+    }
+
+    /// <summary>
+    /// Steady: there is a previous batch, its mean and this one agree within <paramref name="tolerance"/>, and
+    /// the JIT compiled no method while this batch ran.
+    /// </summary>
+    public static bool IsSteady(double previousMean, double mean, long compiledBefore, long compiledAfter, double tolerance = SteadyTolerance) =>
+        !double.IsNaN(previousMean) && compiledAfter == compiledBefore && Math.Abs(mean - previousMean) <= tolerance * previousMean;
+
+    /// <summary>
+    /// Times each search Repeats times the same way (see the class note): warm-up unpinned, then all repeats
+    /// pinned, the order of the searches reversed on every other repeat. Result: [search][repeat].
+    /// </summary>
+    public static LatencySummary[][] Interleaved(IReadOnlyList<Func<int, Neighbor[]>> searches, int timedQueries)
+    {
+        ArgumentNullException.ThrowIfNull(searches);
+        for (int i = 0; i < searches.Count; i++)
+        {
+            var w = WarmUntilSteady(searches[i], timedQueries);
+            if (!w.Steady)
+                ChildRunner.Log($"warning: search {i + 1} of {searches.Count} not steady after {w.Batches} warm-up batches ({w.Seconds:F1} s); its times may include start-up code");
+        }
+        var runs = searches.Select(_ => new LatencySummary[ExperimentSettings.Repeats]).ToArray();
+        CpuPin.RunPinned(() =>
+        {
+            for (int r = 0; r < ExperimentSettings.Repeats; r++)
+                foreach (int i in Order(searches.Count, r))
+                    runs[i][r] = Latency.Summarize(Latency.Measure(searches[i], ExperimentSettings.WarmUp, timedQueries));
+        });
         return runs;
     }
 
-    /// <summary>Repeats of one search on a pinned thread.</summary>
-    public static LatencySummary[] RepeatPinned(Func<int, Neighbor[]> search, int timedQueries)
-    {
-        LatencySummary[] runs = [];
-        CpuPin.RunPinned(() => runs = Repeat(search, timedQueries));
-        return runs;
-    }
+    /// <summary>Repeats of one search: <see cref="Interleaved"/> with one search.</summary>
+    public static LatencySummary[] RepeatPinned(Func<int, Neighbor[]> search, int timedQueries) => Interleaved([search], timedQueries)[0];
 
-    /// <summary>Mean ms per query of one timed pass (no repeats).</summary>
-    public static double MeanPerQuery(Func<int, Neighbor[]> search, int timedQueries) =>
-        Latency.Summarize(Latency.Measure(search, ExperimentSettings.WarmUp, timedQueries)).Mean;
+    /// <summary>Search order for a repeat: in order on even repeats, reversed on odd ones.</summary>
+    internal static IEnumerable<int> Order(int count, int repeat) =>
+        repeat % 2 == 0 ? Enumerable.Range(0, count) : Enumerable.Range(0, count).Reverse();
 
     public static double Median(double[] xs)
     {
@@ -39,6 +106,9 @@ public static class Timing
 
     /// <summary>The median of one statistic over the repeats.</summary>
     public static double Median(LatencySummary[] runs, Func<LatencySummary, double> pick) => Median(runs.Select(pick).ToArray());
+
+    /// <summary>Spread of the mean over the repeats.</summary>
+    public static double Spread(LatencySummary[] runs) => Spread(runs.Select(r => r.Mean).ToArray());
 
     /// <summary>" *" when the spread is above the limit, so a noisy row stands out in the report.</summary>
     public static string Flag(double spread) => spread > ExperimentSettings.SpreadLimit ? " *" : "";

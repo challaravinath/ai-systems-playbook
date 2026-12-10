@@ -33,7 +33,7 @@ public static class HnswExperiment
         md.AppendLine($"# HNSW on {Dataset.Title(s)}: recall@10, work and time vs efSearch").AppendLine();
         md.AppendLine(RunInfo.MachineLine(s));
         md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}. Heuristic neighbour selection, Mmax0 = 2M, mL = 1/ln M, seed {Seed}, built single-threaded on the same pinned core as the searches.");
-        md.AppendLine($"Time: first {s.TimedQueries:N0} queries, one at a time, pinned, {ExperimentSettings.WarmUp} warm-up, each query timed on its own; mean, p50, p95, p99 are medians over {ExperimentSettings.Repeats} repeats; spread = (max - min) / median of the mean, above {ExperimentSettings.SpreadLimit:P0} marked *. Each build setting ran in its own fresh process.").AppendLine();
+        md.AppendLine($"{Timing.Method(s.TimedQueries)} Mean, p50, p95, p99 are medians over the repeats. Each build setting ran in its own fresh process.").AppendLine();
         md.AppendLine($"**Exact search:** {exactMs:F3} ms per query = {exactNsPerDistance:F1} ns per distance (straight scan).").AppendLine();
 
         foreach (var (m, efc) in s.HnswConfigs) AppendConfig(s, m, efc, exactNsPerDistance, md, csv);
