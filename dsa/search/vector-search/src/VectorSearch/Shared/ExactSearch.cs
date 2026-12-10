@@ -51,5 +51,5 @@ public sealed class ExactSearch(VectorSet vectors, Metric metric) : IVectorIndex
 
     /// <summary>Kept out of line so the per-distance check stays small when inlined (see Distance.ThrowDifferentLengths).</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    static void ThrowNaN(int id) => throw new OverflowException($"Score for vector {id} is NaN (float overflow).");
+    internal static void ThrowNaN(int id) => throw new OverflowException($"Score for vector {id} is NaN (float overflow).");
 }

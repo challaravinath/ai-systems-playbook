@@ -87,6 +87,7 @@ public class TimingTests
     {
         IvfExperiment.RequireNearExactCost(1.2, "test");
         IvfExperiment.RequireNearExactCost(IvfExperiment.MaxCostVsExact, "test");
+        Assert.Throws<InvalidOperationException>(() => IvfExperiment.RequireNearExactCost(1.95, "test"));
         var e = Assert.Throws<InvalidOperationException>(() => IvfExperiment.RequireNearExactCost(6.0, "nlist 256, nprobe 1"));
         Assert.Contains("nlist 256, nprobe 1", e.Message);
         Assert.Throws<InvalidOperationException>(() => IvfExperiment.RequireNearExactCost(double.NaN, "test"));
