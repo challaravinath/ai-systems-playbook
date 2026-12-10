@@ -12,7 +12,7 @@ namespace VectorSearch.Experiments;
 ///   memory     managed heap the build added. IVF stores its own copy of the vectors in list order; HNSW reads the
 ///              shared base set, so its figure is the graph only. The report says so.
 ///   recall     recall@10 and distances per query over all queries, re-measured (not copied from the sweep)
-///   latency    the same Latency code for both, pinned, warm-up first; repeats alternate which index goes first
+///   latency    Timing.Interleaved for both: warmed up until steady, then pinned; repeats alternate which index goes first
 ///
 ///   &lt;data folder&gt; [--data name] --part compare --sweeps &lt;folder with the sweep csv files&gt; [--out dir]
 /// </summary>
@@ -35,7 +35,7 @@ public static class HeadToHead
         md.AppendLine(RunInfo.MachineLine(s));
         md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}, seed {Seed}.");
         md.AppendLine($"Settings: for each target, the setting with the lowest mean time in that index's own sweep whose recall@10 reaches the target (IVF rows whose sweep time was not trusted are skipped). Sweeps read from results{s.ResultsSuffix}.csv and results-hnsw{s.ResultsSuffix}.csv.");
-        md.AppendLine($"Both indexes rebuilt in one fresh process per target and built on the same pinned core. Recall@10 and distances per query re-measured over all queries. Time: first {s.TimedQueries:N0} queries, one at a time, pinned, {ExperimentSettings.WarmUp} warm-up, each query timed on its own; medians over {ExperimentSettings.Repeats} repeats, alternating which index goes first; spread = (max - min) / median of the mean, above {ExperimentSettings.SpreadLimit:P0} marked *.");
+        md.AppendLine($"Both indexes rebuilt in one fresh process per target and built on the same pinned core. Recall@10 and distances per query re-measured over all queries. {Timing.Method(s.TimedQueries)}");
         md.AppendLine("Memory: managed heap added by the build. IVF keeps its own copy of the vectors in list order, so its figure includes them; HNSW reads the shared base vectors, so its figure is the graph only.").AppendLine();
 
         foreach (double target in OperatingPoints.Targets)
@@ -88,14 +88,8 @@ public static class HeadToHead
         var (ivfRecall, ivfWork) = RecallAndWork(data, q => (ivf.Search(data.Queries[q], K, nprobe, out int scanned), nlist + scanned));
         var (hnswRecall, hnswWork) = RecallAndWork(data, q => (hnsw.Index.Search(data.Queries[q], K, ef, out int d), d));
 
-        var ivfRuns = new LatencySummary[ExperimentSettings.Repeats];
-        var hnswRuns = new LatencySummary[ExperimentSettings.Repeats];
-        CpuPin.RunPinned(() =>
-        {
-            for (int r = 0; r < ExperimentSettings.Repeats; r++)
-                if (r % 2 == 0) { ivfRuns[r] = Once(ivfSearch, s); hnswRuns[r] = Once(hnswSearch, s); }
-                else { hnswRuns[r] = Once(hnswSearch, s); ivfRuns[r] = Once(ivfSearch, s); }
-        });
+        var runs = Timing.Interleaved([ivfSearch, hnswSearch], s.TimedQueries);
+        var (ivfRuns, hnswRuns) = (runs[0], runs[1]);
 
         var rows = new StringBuilder(Header + "\n");
         rows.AppendLine(Row("IVF", ivfPick.Setting, ivfRecall, ivfWork, ivfRuns, ivfBuildS, ivfHeap / Mb));
@@ -104,9 +98,6 @@ public static class HeadToHead
         ChildRunner.Log($"compare {target:F2}: IVF recall {ivfRecall:F4}, mean {Timing.Median(ivfRuns, x => x.Mean):F3} ms; HNSW recall {hnswRecall:F4}, mean {Timing.Median(hnswRuns, x => x.Mean):F3} ms");
         return 0;
     }
-
-    static LatencySummary Once(Func<int, Neighbor[]> search, ExperimentSettings s) =>
-        Latency.Summarize(Latency.Measure(search, ExperimentSettings.WarmUp, s.TimedQueries));
 
     /// <summary>Recall@10 and distances per query over all queries, in parallel (counting only, not timed).</summary>
     static (double Recall, double Work) RecallAndWork(Dataset data, Func<int, (Neighbor[] Found, int Work)> search)
