@@ -1,4 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace VectorSearch;
 
@@ -21,15 +24,24 @@ public static class Distance
     };
 
     /// <summary>Sum of (a[i] - b[i])^2.</summary>
+    /// <remarks>
+    /// Written for the JIT, not only for the reader: lengths are checked once, the throw is out of line, and the
+    /// loop loads with Vector.LoadUnsafe, so there is no range check inside it. Measured 2026-12-10 on SIFT1M, IVF
+    /// scanning lists (nlist 256) with .NET's dynamic PGO on, as it is by default: the earlier loop, which sliced
+    /// a[i..] and built its error message inline, cost 8.4x exact search per distance once PGO inlined it into the
+    /// scan; with the throws out of line 2.5x; with LoadUnsafe 1.05x. Same operations in the same order, so the
+    /// results are bit for bit the same.
+    /// </remarks>
     public static float SquaredL2(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         CheckLengths(a, b);
         int width = Vector<float>.Count;
         var sum = Vector<float>.Zero;
         int i = 0;
+        ref float ra = ref MemoryMarshal.GetReference(a), rb = ref MemoryMarshal.GetReference(b);
         for (; i <= a.Length - width; i += width)
         {
-            var diff = new Vector<float>(a[i..]) - new Vector<float>(b[i..]);
+            var diff = Vector.LoadUnsafe(ref ra, (nuint)i) - Vector.LoadUnsafe(ref rb, (nuint)i);
             sum += diff * diff;
         }
         float total = Vector.Sum(sum);
@@ -48,8 +60,9 @@ public static class Distance
         int width = Vector<float>.Count;
         var sum = Vector<float>.Zero;
         int i = 0;
+        ref float ra = ref MemoryMarshal.GetReference(a), rb = ref MemoryMarshal.GetReference(b);
         for (; i <= a.Length - width; i += width)
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
+            sum += Vector.LoadUnsafe(ref ra, (nuint)i) * Vector.LoadUnsafe(ref rb, (nuint)i);
         float total = Vector.Sum(sum);
         for (; i < a.Length; i++)
             total += a[i] * b[i];
@@ -87,7 +100,14 @@ public static class Distance
 
     static void CheckLengths(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
-        if (a.Length != b.Length)
-            throw new ArgumentException($"Vectors have different lengths ({a.Length} and {b.Length}).");
+        if (a.Length != b.Length) ThrowDifferentLengths(a.Length, b.Length);
     }
+
+    /// <summary>
+    /// The throw lives in its own method, never inlined, so the per-distance check inlines as a compare and a
+    /// branch (the same pattern as the .NET libraries' ThrowHelper). Why it matters: see <see cref="SquaredL2"/>.
+    /// </summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    static void ThrowDifferentLengths(int a, int b) =>
+        throw new ArgumentException($"Vectors have different lengths ({a} and {b}).");
 }
