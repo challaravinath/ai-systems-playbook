@@ -20,7 +20,8 @@ namespace VectorSearch.Experiments;
 /// (centroid vs storage order) plus about 10 % from the scan's per-vector id lookup and span slicing
 /// (flat loop vs exact); the per-list loop itself costs little. Separately, with PGO on, the JIT gave the
 /// index's own search much slower code in this process than the identical copy: the scan loop is open to
-/// PGO choices, the same kind of effect Distance had (see its remarks). Fix planned: a tight scan loop.
+/// PGO choices, the same kind of effect Distance had (see its remarks). Fixed by a scan loop generic over the
+/// metric (IvfIndex.ScanLists): after it, index full scan 1.20x-1.25x with PGO on (3 runs), 1.19x off.
 /// </summary>
 public static class ScanOrderCheck
 {

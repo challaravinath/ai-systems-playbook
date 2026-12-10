@@ -106,15 +106,61 @@ public sealed class IvfIndex
 
         // Step 2: scan only those lists, keep the best k.
         var best = new KBest(Math.Min(k, Count));
-        scanned = 0;
+        scanned = Metric == Metric.SquaredL2
+            ? ScanLists<SquaredL2Score>(query, probes, best)
+            : ScanLists<NegativeDotScore>(query, probes, best);
+        return best.Sorted();
+    }
+
+    /// <summary>
+    /// Scans the probed lists; returns how many vectors were scored. Generic over the metric, so the JIT compiles
+    /// one loop per metric with the distance call fixed, and no metric choice is left inside the loop.
+    /// </summary>
+    /// <remarks>
+    /// Measured 2026-12-10 on the clustered set, nlist 2048, full scan, with dynamic PGO on (the default): the
+    /// earlier loop, which read the Metric property and sliced the vector array on every vector, cost 1.95x exact
+    /// search in one process, while an identical copy with the metric fixed cost 1.30x. With PGO off both cost
+    /// about 1.25x, so the scan code was open to PGO choices. Written this way, three runs with PGO on gave
+    /// 1.20x-1.25x and one with PGO off 1.19x: the same code either way. Same results (tests and the check agree).
+    /// See experiments ScanOrderCheck.
+    /// </remarks>
+    int ScanLists<TScore>(ReadOnlySpan<float> query, Neighbor[] probes, KBest best) where TScore : struct, IScore
+    {
+        int d = Dimension, scanned = 0;
+        ReadOnlySpan<float> all = vectors;
+        ReadOnlySpan<int> allIds = ids;
         foreach (var probe in probes)
         {
-            int list = probe.Id;
-            for (int p = listStart[list]; p < listStart[list + 1]; p++)
-                best.Offer(new Neighbor(ids[p], ExactSearch.CheckedScore(Metric, query, vectors.AsSpan(p * Dimension, Dimension), ids[p])));
-            scanned += ListSize(list);
+            int start = listStart[probe.Id], size = listStart[probe.Id + 1] - start;
+            ScanRows<TScore>(query, all.Slice(start * d, size * d), allIds.Slice(start, size), best);
+            scanned += size;
         }
-        return best.Sorted();
+        return scanned;
+    }
+
+    /// <summary>Scores each row (one list, contiguous) against the query and offers it to the heap.</summary>
+    static void ScanRows<TScore>(ReadOnlySpan<float> query, ReadOnlySpan<float> rows, ReadOnlySpan<int> rowIds, KBest best)
+        where TScore : struct, IScore
+    {
+        int d = query.Length;
+        for (int i = 0; i < rowIds.Length; i++)
+        {
+            float score = TScore.Score(query, rows.Slice(i * d, d));
+            if (float.IsNaN(score)) ExactSearch.ThrowNaN(rowIds[i]);
+            best.Offer(new Neighbor(rowIds[i], score));
+        }
+    }
+
+    interface IScore { static abstract float Score(ReadOnlySpan<float> query, ReadOnlySpan<float> vector); }
+
+    readonly struct SquaredL2Score : IScore
+    {
+        public static float Score(ReadOnlySpan<float> query, ReadOnlySpan<float> vector) => Distance.SquaredL2(query, vector);
+    }
+
+    readonly struct NegativeDotScore : IScore
+    {
+        public static float Score(ReadOnlySpan<float> query, ReadOnlySpan<float> vector) => -Distance.Dot(query, vector);
     }
 
     /// <summary>A view with a fixed nprobe, so the index fits <see cref="IVectorIndex"/>.</summary>

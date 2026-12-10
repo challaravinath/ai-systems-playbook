@@ -17,8 +17,12 @@ public static class IvfExperiment
 {
     const int K = ExperimentSettings.K, Seed = ExperimentSettings.Seed;
 
-    /// <summary>Most A may cost per distance, as a multiple of exact search per vector. Healthy runs sit near 1.</summary>
-    public const double MaxCostVsExact = 3.0;
+    /// <summary>
+    /// Most A may cost per distance, as a multiple of exact search per vector. Healthy runs on 2026-12-10 sat at
+    /// 1.01x-1.28x (more lists, smaller lists, cost a little more). 3x was too loose: a scan loop that PGO compiled
+    /// badly ran at 1.95x and passed. 1.6x stops that and leaves room for noise.
+    /// </summary>
+    public const double MaxCostVsExact = 1.6;
 
     /// <summary>Queries used to time exact search as the cost reference.</summary>
     const int ReferenceQueries = 20;
