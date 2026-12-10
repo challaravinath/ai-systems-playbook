@@ -8,6 +8,7 @@ using VectorSearch.Experiments;
 //   Clustered data: <data folder> --part generate [--spread 1.5] writes the generated dataset (see ClusteredData)
 //
 //   IVF vs HNSW:   --part compare --sweeps <folder with both sweeps' csv files> (see HeadToHead)
+//   Difficulty:    --part difficulty  relative contrast and local intrinsic dimension from exact distances (see DataDifficulty)
 //   Scan order:    --part scan-order [--nlist 2048] why a full IVF scan costs more than exact (see ScanOrderCheck)
 //
 // A driver starts every timed part in a fresh process of this program (see ChildRunner) and writes the report.
@@ -24,6 +25,7 @@ return s.Mode switch
     "recall" => IvfExperiment.RunRecall(s),
     "time" => IvfExperiment.RunTime(s, int.Parse(s.Arg("--nlist")!)),
     "time-exact" => ExactBaseline.Run(s),
+    "difficulty" => DataDifficulty.Run(s),
     "scan-order" => ScanOrderCheck.Run(s, int.Parse(s.Arg("--nlist") ?? "2048")),
     "hnsw-driver" => HnswExperiment.RunDriver(s),
     "generate" => ClusteredData.Generate(s),
