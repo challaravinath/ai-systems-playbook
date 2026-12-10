@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 namespace VectorSearch;
 
 /// <summary>One search result. <see cref="Score"/> is lower when nearer (for Dot it is the negative dot product).</summary>
@@ -43,7 +45,11 @@ public sealed class ExactSearch(VectorSet vectors, Metric metric) : IVectorIndex
     internal static float CheckedScore(Metric metric, ReadOnlySpan<float> query, ReadOnlySpan<float> vector, int id)
     {
         float score = Distance.Score(metric, query, vector);
-        if (float.IsNaN(score)) throw new OverflowException($"Score for vector {id} is NaN (float overflow).");
+        if (float.IsNaN(score)) ThrowNaN(id);
         return score;
     }
+
+    /// <summary>Kept out of line so the per-distance check stays small when inlined (see Distance.ThrowDifferentLengths).</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    static void ThrowNaN(int id) => throw new OverflowException($"Score for vector {id} is NaN (float overflow).");
 }
