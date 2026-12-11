@@ -1,0 +1,25 @@
+Control run with dynamic PGO off (DOTNET_TieredPGO=0), same code and settings minus HNSW.
+
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10248)
+Intel Core Ultra 5 225U 1.50GHz, 1 CPU, 14 logical and 12 physical cores
+.NET SDK 10.0.401
+  [Host]     : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+  Job-LDGXYW : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+
+Affinity=00000000000001  IterationCount=15  LaunchCount=1  
+WarmupCount=5  
+
+| Method | Setting          | Mean        | Error     | StdDev    | Median      | P95         | Allocated |
+|------- |----------------- |------------:|----------:|----------:|------------:|------------:|----------:|
+| Search | exact            | 23,698.3 us | 182.25 us | 142.29 us | 23,683.1 us | 23,913.0 us |     240 B |
+| Search | ids-only-2048-64 |  3,714.4 us |   4.54 us |   3.54 us |  3,714.1 us |  3,718.9 us |    1348 B |
+| Search | ivf-1024-32      |    956.1 us |   3.58 us |   3.17 us |    956.0 us |    960.3 us |     833 B |
+| Search | ivf-2048-64      |  1,096.5 us |   6.86 us |   6.08 us |  1,095.9 us |  1,105.5 us |    1345 B |
+
+// * Hints *
+Outliers
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 3 outliers were removed (24.78 ms..26.39 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 3 outliers were removed (3.75 ms..3.82 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (976.52 us)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (1.11 ms)
+
