@@ -40,7 +40,7 @@ This is code for learning. It's tested and it runs, but it isn't a library to dr
 | [Per-tenant rate limiter](dsa/concurrency/per-tenant-rate-limiter/) | Token bucket with lazy refill, a hash map of buckets per customer, a lock per customer | Claude API rate limits, Azure OpenAI quotas, .NET `TokenBucketRateLimiter`, Azure LLM inference trace | Done, 31 tests |
 | [Top-k and top-p sampling](dsa/heaps/top-k-top-p-sampling/) | Size-k min-heap, heapify and pop, quickselect, stable softmax | vLLM sampler order, Hugging Face top-k / top-p warpers, nucleus sampling paper | Done, 67 tests |
 | [Dynamic batcher](dsa/concurrency/dynamic-batcher/) | Bounded channel, one reader loop, a completion slot per caller, a frozen dictionary of models | Triton dynamic batcher, Hugging Face TEI, Clipper, NVIDIA BERT batch timings, Azure LLM inference trace | Done, 59 tests |
-| [Vector search](dsa/search/vector-search/) | Part A, IVF: k-means, inverted lists, size-k heap, recall vs exact search. Part B: HNSW | RAG paper (MIPS over a FAISS index), FAISS IVF, pgvector ivfflat, SIFT1M | Part A done, 45 tests. Part B next |
+| [Vector search](dsa/search/vector-search/) | Part A, IVF: k-means, inverted lists, size-k heap, recall vs exact search. Part B, HNSW: layered graph, greedy search, neighbour selection heuristic | RAG paper (MIPS over a FAISS index), FAISS IVF, pgvector ivfflat and hnsw, HNSW paper, SIFT1M | Parts A and B done, 145 tests |
 
 ### System design
 
@@ -66,7 +66,7 @@ ai-systems-playbook/
     │   └── top-k-top-p-sampling/
     ├── search/
     │   ├── fewest-gpus-for-slo/
-    │   └── vector-search/        Part A: IVF, Part B: HNSW (next)
+    │   └── vector-search/        Part A: IVF, Part B: HNSW
     └── trees-and-tries/
         └── prefix-cache-radix-tree/
 ```
@@ -113,29 +113,30 @@ I write one LinkedIn post a week about a problem in this repo. Each post links t
 | [How the serving engine picks each token](https://lnkd.in/p/dg4Kt4Ma) | [Top-k and top-p sampling](dsa/heaps/top-k-top-p-sampling/) |
 | [How long a model server should wait to batch](https://lnkd.in/p/ddWAQSAJ) | [Dynamic batcher](dsa/concurrency/dynamic-batcher/) |
 | [How much of your data a RAG search reads](https://lnkd.in/p/dxyKir5E) | [Vector search, Part A: IVF](dsa/search/vector-search/) |
+| [IVF or HNSW at the same recall](https://lnkd.in/p/dvwat3SP) | [Vector search, Part B: HNSW](dsa/search/vector-search/) |
 
 ---
 
 ## Roadmap
 
-**Up next:** *Pack the context window*; *Near-duplicate detection in training data*.
+**Up next:** *KV cache for multi-turn sessions, Part A: the block manager*.
 
-The full plan, 25 problems and 12 system designs, is in **[ROADMAP.md](ROADMAP.md)**. Each DSA problem builds a component that a later design uses: the rate limiter and the retries become parts of the AI gateway, the radix tree and the batcher become parts of inference serving.
+In December 2026 I checked the plan against what engineers are working on now and rewrote it. The full plan, 21 problems and 12 system designs, is in **[ROADMAP.md](ROADMAP.md)**, along with what came out and why. Each DSA problem builds a component that a later design uses. The rate limiter and token quotas become parts of the AI gateway. The radix tree, the batcher and the KV cache become parts of inference serving.
 
 Problems are grouped by pattern, and each group is a folder under `dsa/`:
 
 | Group | Patterns | Example AI problems |
 |---|---|---|
-| Graphs and DAGs | Topological sort, SCC, union-find, shortest paths | Agent plan execution (done), document prerequisite graphs (done), entity resolution, tool-call loop detection |
-| Trees and tries | Trie, radix tree, segment tree, tree search | Prefix-cache radix tree with LRU (done), tokenizer prefix match, beam search |
-| Heaps and top-K | Heaps, k-way merge, streaming quantiles | Top-k / top-p sampling (done), merging shard results, p99 latency |
-| Hashing and caching | LRU/LFU with expiry, consistent hashing, Bloom, MinHash | Semantic cache, session affinity, training-data dedup |
-| Search | kNN, IVF/HNSW, binary search on the answer | Vector search (Part A, IVF: done; Part B, HNSW: next), the fewest GPUs that meet an SLO (done) |
-| DP and strings | Knapsack, edit distance, Viterbi | Packing the context window, word error rate, chunking |
-| Optimisation | Greedy, bin packing, assignment, scheduling | Placing models on GPUs, continuous batching |
-| Concurrency | Token buckets, locks, channels, semaphores, coalescing, circuit breakers | Per-tenant rate limiter (done), dynamic batcher (done), single-flight cache |
-| Streaming and parsing | State machines, incremental parsers | Streaming tokens over SSE, parsing tool-call JSON as it arrives |
-| ML from scratch | Numerically stable maths | Softmax, attention with a KV cache, BM25, k-means |
+| Graphs and DAGs | Topological sort, SCC, union-find, graph search | Agent plan execution (done), document prerequisite graphs (done), tool-call loop detection |
+| Trees and tries | Trie, radix tree, tree search | Prefix-cache radix tree with LRU (done), routing by longest prefix, vocabulary tries for constrained decoding |
+| Heaps and top-K | Heaps, top-k selection | Top-k / top-p sampling (done), rescoring quantized search results |
+| Hashing and caching | LRU and ARC, chained block hashes, consistent hashing, MinHash | KV cache blocks and eviction, prefix routing, near-duplicate detection |
+| Search | kNN, IVF/HNSW, quantization, binary search on the answer | Vector search (Part A, IVF: done; Part B, HNSW: done; Part C, quantization), the fewest GPUs that meet an SLO (done) |
+| DP and strings | Knapsack, prefix sums | Fitting an agent's context |
+| Optimisation | Greedy, bin packing, scheduling | Balancing experts across GPUs, continuous batching |
+| Concurrency | Token buckets, locks, channels, cancellation | Per-tenant rate limiter (done), dynamic batcher (done), token quotas, a stateless tool protocol |
+| Streaming and parsing | State machines, automata, incremental parsers | Constrained decoding, parsing tool-call JSON as it arrives |
+| ML from scratch | Numerically stable maths, sampling | Softmax, k-means, speculative decoding acceptance |
 
 ---
 
