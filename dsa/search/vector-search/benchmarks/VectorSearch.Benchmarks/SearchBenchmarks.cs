@@ -13,7 +13,9 @@ namespace VectorSearch.Benchmarks;
 /// same 20 queries one after another; BenchmarkDotNet divides by 20, so the numbers are per question.
 ///
 /// Settings (from the full sweep): exact search; IVF nlist 1024 nprobe 32 (recall 0.978);
-/// IVF nlist 2048 nprobe 64 (recall 0.987); and the ids-only layout at nlist 2048 nprobe 64 (the 6B comparison).
+/// IVF nlist 2048 nprobe 64 (recall 0.987); the ids-only layout at nlist 2048 nprobe 64 (the 6B comparison);
+/// and HNSW M 16, efConstruction 100 at efSearch 64 and 128 (recall 0.952 and 0.982, the settings the
+/// IVF vs HNSW comparison picked on SIFT1M). Each HNSW setting builds its graph in setup, about 4 minutes.
 /// The data folder comes from the SIFT_DIR environment variable. The run is pinned to one fastest-class core.
 /// </summary>
 [Config(typeof(PinnedConfig))]
@@ -22,7 +24,7 @@ public class SearchBenchmarks
 {
     const int K = 10, QueriesPerOp = 20;
 
-    [Params("exact", "ivf-1024-32", "ivf-2048-64", "ids-only-2048-64")]
+    [Params("exact", "ivf-1024-32", "ivf-2048-64", "ids-only-2048-64", "hnsw-16-100-64", "hnsw-16-100-128")]
     public string Setting { get; set; } = "";
 
     Func<int, Neighbor[]> search = null!;
@@ -42,6 +44,13 @@ public class SearchBenchmarks
             return;
         }
         var parts = Setting.Split('-');
+        if (Setting.StartsWith("hnsw"))
+        {
+            int m = int.Parse(parts[1]), efConstruction = int.Parse(parts[2]), ef = int.Parse(parts[3]);
+            var hnsw = HnswIndex.Build(baseSet, Metric.SquaredL2, m, efConstruction, seed: 1);
+            search = q => hnsw.Search(queries[q], K, ef, out _);
+            return;
+        }
         int nprobe = int.Parse(parts[^1]), nlist = int.Parse(parts[^2]);
         var learn = Texmex.ReadFvecs(Path.Combine(dir, "sift_learn.fvecs"));
         var km = KMeans.Train(learn, nlist, seed: 1);

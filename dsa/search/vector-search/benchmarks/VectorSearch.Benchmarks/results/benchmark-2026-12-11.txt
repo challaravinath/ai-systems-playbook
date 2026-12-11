@@ -1,0 +1,26 @@
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10248)
+Intel Core Ultra 5 225U 1.50GHz, 1 CPU, 14 logical and 12 physical cores
+.NET SDK 10.0.401
+  [Host]     : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+  Job-LDGXYW : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+
+Affinity=00000000000001  IterationCount=15  LaunchCount=1  
+WarmupCount=5  
+
+| Method | Setting          | Mean        | Error     | StdDev    | Median      | P95         | Allocated |
+|------- |----------------- |------------:|----------:|----------:|------------:|------------:|----------:|
+| Search | exact            | 39,768.4 us | 219.28 us | 171.20 us | 39,773.2 us | 39,998.2 us |     257 B |
+| Search | hnsw-16-100-128  |    337.2 us |   2.14 us |   1.90 us |    336.8 us |    340.2 us |    1312 B |
+| Search | hnsw-16-100-64   |    185.8 us |   1.27 us |   1.13 us |    185.6 us |    187.7 us |     800 B |
+| Search | ids-only-2048-64 |  3,395.1 us |  56.05 us |  49.69 us |  3,383.9 us |  3,469.2 us |    1312 B |
+| Search | ivf-1024-32      |    959.7 us |   9.23 us |   8.18 us |    957.4 us |    974.1 us |     833 B |
+| Search | ivf-2048-64      |  1,099.5 us |  11.21 us |  10.48 us |  1,093.5 us |  1,116.3 us |    1345 B |
+
+// * Hints *
+Outliers
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 3 outliers were removed (40.53 ms..41.67 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (345.69 us)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (191.89 us)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (3.56 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (1.00 ms)
+
