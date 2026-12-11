@@ -1,0 +1,171 @@
+using KvCache.Eviction;
+
+namespace KvCache.Blocks;
+
+/// <summary>
+/// A prefix cache over one block pool. A map from block key to block finds the longest cached prefix of a
+/// request; reference counts let many requests share those blocks; a block whose last holder leaves is kept
+/// for later hits and handed to the eviction policy, which gives one up only when no empty block is left.
+/// <para>
+/// Rules, each one tested:
+/// <list type="bullet">
+/// <item>A lookup stops at the first missing key, as in vLLM. A later key may still be cached (its parent was
+/// evicted); that copy can't be used now and is left where it is, and this request's block for that key stays
+/// private. The cached copy becomes reachable again once its parent is cached.</item>
+/// <item>Empty blocks are used before any kept block is evicted. vLLM keeps empty and cached blocks in one free
+/// queue, so it can evict a cached block while an empty one waits; this class doesn't.</item>
+/// <item>On release, blocks are handed to the policy last block first, as vLLM frees them, so under LRU a
+/// request's deepest block goes first and its first block last.</item>
+/// </list>
+/// </para>
+/// </summary>
+public sealed class PrefixCache : IBlockManager
+{
+    private readonly BlockPool _pool;
+    private readonly IEvictionPolicy _policy;
+    private readonly Dictionary<ulong, int> _blockOf = [];
+    private readonly Dictionary<int, ulong> _keyOf = [];
+    private readonly Dictionary<long, Holding> _requests = [];
+    private CacheStats _stats = new();
+
+    public PrefixCache(int capacity, int blockSize, IEvictionPolicy policy)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockSize);
+        ArgumentNullException.ThrowIfNull(policy);
+        _pool = new BlockPool(capacity);
+        _policy = policy;
+        BlockSize = blockSize;
+    }
+
+    public int Capacity => _pool.Capacity;
+
+    public int BlockSize { get; }
+
+    public CacheStats Stats => _stats;
+
+    /// <summary>Blocks by state; they always add up to Capacity.</summary>
+    public (int Empty, int Held, int Kept) Blocks => (_pool.EmptyCount, _pool.HeldCount, _pool.KeptCount);
+
+    /// <summary>Blocks the cache can find by key right now, held or kept.</summary>
+    public int CachedBlocks => _blockOf.Count;
+
+    public bool Contains(ulong key) => _blockOf.ContainsKey(key);
+
+    public Admission? TryAdmit(long request, IReadOnlyList<ulong> fullBlockKeys, int privateTokens)
+    {
+        ArgumentNullException.ThrowIfNull(fullBlockKeys);
+        ArgumentOutOfRangeException.ThrowIfNegative(privateTokens);
+        if (_requests.ContainsKey(request))
+            throw new InvalidOperationException($"Request {request} is already admitted.");
+
+        // Plan first, change nothing: how long is the cached prefix, and can the rest be found?
+        // A kept block reused here stops being evictable. Count each such block once, even if its key repeats
+        // (with chained keys only a hash collision can repeat one).
+        int hits = 0;
+        var keptHits = new HashSet<int>();
+        while (hits < fullBlockKeys.Count && _blockOf.TryGetValue(fullBlockKeys[hits], out int cached))
+        {
+            if (_pool.RefCount(cached) == 0)
+                keptHits.Add(cached);
+            hits++;
+        }
+
+        int misses = fullBlockKeys.Count - hits;
+        int privateBlocks = (int)(((long)privateTokens + BlockSize - 1) / BlockSize);
+        long needed = (long)misses + privateBlocks;
+        long available = _pool.EmptyCount + (_policy.Count - keptHits.Count);
+        if (needed > available)
+        {
+            _stats = _stats with { Refused = _stats.Refused + 1 };
+            return null;
+        }
+
+        // Commit. Hits are taken first, so the evictions below can never take a block this request reuses.
+        var holding = new Holding(fullBlockKeys.Count + privateBlocks);
+        for (int i = 0; i < hits; i++)
+        {
+            ulong key = fullBlockKeys[i];
+            int block = _blockOf[key];
+            _policy.OnAccess(key, hit: true);
+            bool wasKept = _pool.RefCount(block) == 0;
+            _pool.Retain(block);
+            if (wasKept)
+                _policy.OnReused(block);
+            holding.Cached.Add(block);
+        }
+
+        int evictions = 0;
+        for (int i = hits; i < fullBlockKeys.Count; i++)
+        {
+            ulong key = fullBlockKeys[i];
+            _policy.OnAccess(key, hit: false);
+            int block = TakeBlock(ref evictions);
+            if (_blockOf.TryAdd(key, block))
+            {
+                _keyOf.Add(block, key);
+                holding.Cached.Add(block);
+            }
+            else
+            {
+                holding.Private.Add(block);
+            }
+        }
+
+        for (int i = 0; i < privateBlocks; i++)
+            holding.Private.Add(TakeBlock(ref evictions));
+
+        _requests.Add(request, holding);
+        _stats = _stats with
+        {
+            Admitted = _stats.Admitted + 1,
+            BlocksLookedUp = _stats.BlocksLookedUp + fullBlockKeys.Count,
+            HitBlocks = _stats.HitBlocks + hits,
+            MissBlocks = _stats.MissBlocks + misses,
+            PrivateBlocks = _stats.PrivateBlocks + privateBlocks,
+            Evictions = _stats.Evictions + evictions,
+            PeakHeld = Math.Max(_stats.PeakHeld, _pool.HeldCount),
+        };
+        return new Admission(hits, misses, privateBlocks);
+    }
+
+    public void Release(long request)
+    {
+        if (!_requests.Remove(request, out var holding))
+            throw new KeyNotFoundException($"Request {request} isn't admitted.");
+
+        foreach (int block in holding.Private)
+        {
+            _pool.Release(block);
+            _pool.Return(block);
+        }
+
+        for (int i = holding.Cached.Count - 1; i >= 0; i--)
+        {
+            int block = holding.Cached[i];
+            if (_pool.Release(block) == 0)
+                _policy.OnKept(block, _keyOf[block]);
+        }
+    }
+
+    private int TakeBlock(ref int evictions)
+    {
+        if (_pool.TryTake(out int block))
+            return block;
+
+        if (!_policy.TryEvict(out int victim, out ulong key))
+            throw new InvalidOperationException("The admission plan promised a block the policy couldn't evict.");
+
+        _blockOf.Remove(key);
+        _keyOf.Remove(victim);
+        _pool.Return(victim);
+        evictions++;
+        _pool.TryTake(out block);
+        return block;
+    }
+
+    private sealed class Holding(int capacity)
+    {
+        public List<int> Cached { get; } = new(capacity);
+        public List<int> Private { get; } = [];
+    }
+}
