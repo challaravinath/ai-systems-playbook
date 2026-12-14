@@ -91,7 +91,7 @@ This holds for this simulator. A real load test is noisy and routes differently,
 
 Two points always fit a line exactly, so this is an estimate, not a validated model. Section 5 shows how much a line 25% off would change the answer.
 
-**Results** (from `demo/`, reproduce with section 8):
+**Results** (from `demo/`, reproduce with section 9):
 
 | Trace | GPU | Fewest machines | GPUs | Checks: try 1, 2, 3 | Checks: binary over 1 to requests | Checks: doubling |
 |---|---|---|---|---|---|---|
@@ -140,12 +140,8 @@ Target and percentile matter more than anything else:
 | Simulator is monotone | **Tested** on random traces, argued in section 4 |
 | Traffic, target, machine size | **Cited** (section 5) |
 | Idle TTFT per request | **Our fit** to two published medians |
-| Real GPU latency | **Not measured.** Nothing here ran on a GPU |
-| Batching | **Left out.** A machine does one first token at a time; real servers batch, and batching changes prefill time |
-| Network time, decode | **Left out.** Only queueing plus prefill |
 | Fleet size | **Not claimed.** The traces are samples of two services; the answers are for this model of these samples |
 | What is sized | **The prompt pool, as an estimate.** No decode and a perfect router push the answer down; no batching pushes it up |
-| A real load test as the check | **Noisy and maybe not monotone.** Re-check the answer and the one below it, or take a majority of several runs (section 5) |
 
 The part that carries over unchanged is the search: plug in a real load test as the check, and it makes the same calls.
 
@@ -165,7 +161,16 @@ The part that carries over unchanged is the search: plug in a real load test as 
 
 ---
 
-## 8. Run it
+## 8. What production would still need
+
+- **A real load test as the check.** Here the check is a simulator. A real load test is noisy and maybe not monotone, so re-check the answer and the one below it, or take a majority of several runs (section 5).
+- **Real GPU latency.** Nothing here ran on a GPU.
+- **Batching.** A machine here does one first token at a time. Real servers batch, and batching changes prefill time.
+- **Network time and decode.** Only queueing plus prefill is modelled.
+
+---
+
+## 9. Run it
 
 The trace files aren't in this repo. Download `AzureLLMInferenceTrace_code.csv` and `AzureLLMInferenceTrace_conv.csv` from the [dataset page](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md).
 
@@ -182,7 +187,7 @@ Requires .NET 10 SDK.
 
 ---
 
-## 9. Common mistakes
+## 10. Common mistakes
 
 | Mistake | What goes wrong |
 |---|---|

@@ -102,7 +102,7 @@ These are the standard definitions; only the token bucket and the fixed window a
 | Busiest 60 seconds | 723 requests | 522 requests |
 | Busiest 1 second | 72 requests | 19 requests |
 
-**Results** (from `demo/`, reproduce with section 8):
+**Results** (from `demo/`, reproduce with section 9):
 
 | Bucket holds | Customer | Allowed | 429 | Longest Retry-After |
 |---|---|---|---|---|
@@ -158,9 +158,7 @@ Retries don't add capacity: about 8,500 coding requests get through either way. 
 | Same answers as .NET's `TokenBucketRateLimiter` | **Tested** for bursts at one instant and for requests bigger than the bucket. In our check, its manual refill (`TryReplenish`) added nothing until real time had passed, so it can't be stepped through time in a test |
 | Token bucket, per organization, requests and input tokens per minute | **Cited** (section 1) |
 | Two customers, the limits, the bucket sizes, no retries | **Our choices** (section 5) |
-| Output tokens per minute | **Left out.** A separate limit; the output size isn't known when the request arrives |
 | Cached tokens | **Left out.** The trace has no cache data |
-| Many servers | **Left out.** This limiter lives in one process. With 3 servers each keeping its own count, a customer gets 3x the limit ([ASP.NET Core docs](https://learn.microsoft.com/en-us/aspnet/core/performance/rate-limit)); one shared limit needs a shared store |
 
 ---
 
@@ -179,7 +177,15 @@ Retries don't add capacity: about 8,500 coding requests get through either way. 
 
 ---
 
-## 8. Run it
+## 8. What production would still need
+
+- **Many servers.** This limiter lives in one process. With 3 servers each keeping its own count, a customer gets 3x the limit ([ASP.NET Core docs](https://learn.microsoft.com/en-us/aspnet/core/performance/rate-limit)). One shared limit needs a shared store.
+- **Restarts.** Buckets live in memory, and a new bucket starts full. After a restart every customer can burst to the full limit again.
+- **Output tokens per minute.** A separate limit. The output size isn't known when the request arrives.
+
+---
+
+## 9. Run it
 
 The trace files aren't in this repo. Download `AzureLLMInferenceTrace_code.csv` and `AzureLLMInferenceTrace_conv.csv` from the [dataset page](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md).
 
@@ -193,7 +199,7 @@ Requires .NET 10 SDK.
 
 ---
 
-## 9. Common mistakes
+## 10. Common mistakes
 
 | Mistake | What goes wrong |
 |---|---|
