@@ -244,7 +244,9 @@ The `V log V` is the priority queue that picks the smallest ready group. Without
 
 **"The context window can't fit every doc."** Take groups in order until the budget runs out. Never cut a group in half: if you include one doc of a cycle, include the rest of it. Choosing *which* docs to include under a budget is a separate problem (a knapsack), and it's coming later in this repo.
 
-### What production would still need
+---
+
+## 12. What production would still need
 
 - **Finding the links.** The input is doc ids with their prerequisites already listed. Reading real docs, pulling the links out and matching names to docs is the harder half, and it isn't here.
 - **Saving the result.** Every run starts from scratch and nothing is kept between runs.
@@ -252,7 +254,7 @@ The `V log V` is the priority queue that picks the smallest ready group. Without
 
 ---
 
-## 12. Common mistakes
+## 13. Common mistakes
 
 | Mistake | What goes wrong | Better |
 |---|---|---|
@@ -266,7 +268,7 @@ The `V log V` is the priority queue that picks the smallest ready group. Without
 
 ---
 
-## 13. Run it
+## 14. Run it
 
 ```bash
 cd dsa/graphs/learning-path-from-docs

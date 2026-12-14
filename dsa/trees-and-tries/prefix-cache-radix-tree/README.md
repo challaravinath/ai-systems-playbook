@@ -226,7 +226,7 @@ The test `Recruiting_agent_run_computes_5450_of_22750_prompt_tokens` checks ever
 
 ---
 
-## 9. Going further: what real systems need next
+## 9. What production would still need
 
 **F1. "Many requests arrive at once."** Keep one owner. SGLang's scheduler is a single loop that owns the tree, the same design as the agent plan executor in this repo. If you must share it across threads, a single lock around each operation is simpler and safer than locking nodes; Dynamo's router has a concurrent radix tree for exactly this case.
 
