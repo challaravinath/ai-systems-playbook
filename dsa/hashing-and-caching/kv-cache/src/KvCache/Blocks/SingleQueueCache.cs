@@ -97,9 +97,14 @@ public sealed class SingleQueueCache : IBlockManager
         int evictions = 0;
         for (int i = hits; i < fullBlockKeys.Count; i++)
         {
+            // Decided before taking the block, as in PrefixCache: the head may be the old copy of this very key.
+            bool cachedAlready = _blockOf.ContainsKey(fullBlockKeys[i]);
             int block = TakeHead(ref evictions);
-            if (_blockOf.TryAdd(fullBlockKeys[i], block))
+            if (!cachedAlready)
+            {
+                _blockOf.Add(fullBlockKeys[i], block);
                 _keyOfBlock[block] = fullBlockKeys[i];
+            }
             mine.Add(block);
         }
 

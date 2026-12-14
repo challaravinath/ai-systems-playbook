@@ -46,8 +46,10 @@ public class SingleQueueCacheTests
             }
             foreach (ulong key in keys.Skip(hits))
             {
+                bool cachedAlready = _blockOf.ContainsKey(key);
                 int block = Head();
-                _blockOf.TryAdd(key, block);
+                if (!cachedAlready)
+                    _blockOf.Add(key, block);
                 mine.Add(block);
             }
             for (int i = 0; i < privateBlocks; i++)
@@ -86,6 +88,30 @@ public class SingleQueueCacheTests
             _refs[block] = 1;
             return block;
         }
+    }
+
+    /// <summary>
+    /// The PrefixCache rule, same here: a key cached behind the first miss gets a private block, even when the
+    /// queue head handed to it is the old copy of that key. Queue states are written after each step.
+    /// </summary>
+    [Fact]
+    public void BehindAMissTheBlockStaysPrivateEvenIfItsOldCopyIsAtTheHead()
+    {
+        var cache = new SingleQueueCache(capacity: 3, blockSize: 4);
+        cache.TryAdmit(1, [1, 2], 0);
+        cache.Release(1);                  // empty, 2, 1
+        cache.TryAdmit(2, [3], 0);
+        cache.Release(2);                  // 2, 1, 3
+        cache.TryAdmit(3, [2], 0);
+        cache.Release(3);                  // 1, 3, 2
+        cache.TryAdmit(4, [4], 0);         // evicts 1
+        cache.Release(4);                  // 3, 2, 4: 2 is cached behind a missing parent
+
+        var got = cache.TryAdmit(5, [1, 2], 0);    // 1 takes 3's block, then 2 is handed the old 2
+
+        Assert.Equal(new Admission(0, 2, 0), got);
+        Assert.False(cache.Contains(2));
+        Assert.Equal(2, cache.CachedBlocks);
     }
 
     /// <summary>

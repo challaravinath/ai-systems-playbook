@@ -48,8 +48,8 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
         int extraPrivate = 0;
         foreach (ulong key in keys.Skip(hits))
         {
-            MakeRoom();
             var existing = _cached.SingleOrDefault(e => e.Key == key);
+            MakeRoom();
             if (existing is not null)
             {
                 extraPrivate++;

@@ -212,6 +212,34 @@ public class PrefixCacheTests
         Assert.Equal(new Admission(2, 0, 0), cache.TryAdmit(4, [10, 11], 0));
     }
 
+    /// <summary>
+    /// The same rule when the request's own eviction takes the old copy. Whether the block is private is decided
+    /// when the key is looked at, while the old copy is still cached, so the new block stays private and the key
+    /// is simply gone. Caching the new block instead would put a key in the cache that the policy was told about
+    /// only as a cached key, just before evicting it.
+    /// </summary>
+    [Fact]
+    public void BehindAMissTheBlockStaysPrivateEvenIfItsOldCopyIsEvicted()
+    {
+        var cache = Lru(3);
+        cache.TryAdmit(1, [1, 2], 0);
+        cache.Release(1);                  // kept 2, 1
+        cache.TryAdmit(2, [3], 0);
+        cache.Release(2);                  // kept 2, 1, 3
+        cache.TryAdmit(3, [2], 0);
+        cache.Release(3);                  // kept 1, 3, 2
+        cache.TryAdmit(4, [4], 0);         // evicts 1
+        cache.Release(4);                  // kept 3, 2, 4: 2 is cached behind a missing parent
+
+        var got = cache.TryAdmit(5, [1, 2], 0);    // 1 evicts 3, then 2's block evicts the old 2
+
+        Assert.Equal(new Admission(0, 2, 0), got);
+        Assert.False(cache.Contains(2));
+        Assert.Equal(2, cache.CachedBlocks);
+        cache.Release(5);
+        Assert.Equal((1, 0, 2), cache.Blocks);
+    }
+
     /// <summary>A repeated key (only a hash collision makes one) is reused twice but counted once against capacity.</summary>
     [Fact]
     public void RepeatedKeptKeyIsCountedOnce()
