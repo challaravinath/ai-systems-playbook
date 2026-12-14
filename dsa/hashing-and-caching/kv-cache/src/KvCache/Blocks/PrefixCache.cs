@@ -11,7 +11,8 @@ namespace KvCache.Blocks;
 /// <list type="bullet">
 /// <item>A lookup stops at the first missing key, as in vLLM. A later key may still be cached (its parent was
 /// evicted); that copy can't be used now and is left where it is, and this request's block for that key stays
-/// private. The cached copy becomes reachable again once its parent is cached.</item>
+/// private, even if this request's own eviction then takes the old copy. The cached copy becomes reachable again
+/// once its parent is cached.</item>
 /// <item>Empty blocks are used before any kept block is evicted. vLLM keeps empty and cached blocks in one free
 /// queue, so it can evict a cached block while an empty one waits; this class doesn't.</item>
 /// <item>On release, blocks are handed to the policy last block first, as vLLM frees them, so under LRU a
@@ -98,10 +99,13 @@ public sealed class PrefixCache : IBlockManager
         for (int i = hits; i < fullBlockKeys.Count; i++)
         {
             ulong key = fullBlockKeys[i];
+            // Decided before taking the block: the eviction below may take the old copy of this very key.
+            bool cachedAlready = _blockOf.ContainsKey(key);
             _policy.OnAccess(key, hit: false);
             int block = TakeBlock(ref evictions);
-            if (_blockOf.TryAdd(key, block))
+            if (!cachedAlready)
             {
+                _blockOf.Add(key, block);
                 _keyOf.Add(block, key);
                 holding.Cached.Add(block);
             }
