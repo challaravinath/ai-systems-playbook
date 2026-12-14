@@ -6,7 +6,7 @@
 **Code:** `src/LearningPath/`. **Tests:** 65, run with `dotnet test`. **Benchmark:** `benchmarks/`
 **Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 6 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-Learning code, built to understand how this works. It isn't production code.
+Built to understand how this works.
 
 ---
 

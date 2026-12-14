@@ -5,7 +5,7 @@
 **Code:** `src/TokenSampling/TopK.cs`, `src/TokenSampling/Sampler.cs`. **Tests:** 67, run with `dotnet test`
 **Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 5 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-Learning code, built to understand how this works. It isn't production code. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
+Built to understand how this works. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
 
 ---
 

@@ -5,7 +5,7 @@
 **Code:** `src/DynamicBatching/`. **Tests:** 61, run with `dotnet test`. **Experiments:** `experiments/`
 **Book:** a guided version, with worked examples, the design decisions and when a wait pays, is Chapter 7 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-Learning code, built to understand how this works. It isn't production code. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
+Built to understand how this works. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
 
 ---
 

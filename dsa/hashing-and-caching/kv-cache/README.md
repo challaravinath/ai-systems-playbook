@@ -3,7 +3,7 @@
 **Part A: paging and prefix reuse.** In progress.
 **Part B: continuous batching under a memory budget.** Planned.
 
-Learning code, built to understand how this works. It isn't production code.
+Built to understand how this works.
 
 When a model reads a prompt it keeps a key and a value vector for every token in every layer, so it doesn't have to recompute the history at each step. That store is the KV cache, and it's large. The vLLM paper measured "800 KB" per token for a 13B model, and up to "1.6 GB" for one request [1].
 

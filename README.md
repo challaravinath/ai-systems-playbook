@@ -6,7 +6,7 @@ Underneath every AI system are old, well-understood ideas: graphs, heaps, hashin
 
 This playbook takes one real AI problem at a time and works it through properly: why the problem exists, where the algorithm shows up in real systems (with sources), how to solve it and why it's correct, what breaks at scale, and C# code with tests that run.
 
-I build these to understand how the pieces really work, and I share what I learn along the way. The code is tested and it runs, but it's learning code, not a library to drop into production. A real system needs more than any one topic covers here, such as saving state, handling failure, security, monitoring and scale. Each topic says what it leaves out.
+**Why this exists.** I build these to understand how the pieces really work, and I share what I learn along the way. Each topic goes deep on one problem, with tests that run and sources or measurements behind its claims. It's for learning. A production service also needs things like saving state, handling failure, security, monitoring and scale, and each topic says which of those it leaves out.
 
 [![tests](../../actions/workflows/test.yml/badge.svg)](../../actions/workflows/test.yml)
 

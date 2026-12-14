@@ -6,7 +6,7 @@
 **Code:** `src/PrefixCache/RadixPrefixCache.cs`. **Tests:** 26, run with `dotnet test`
 **Book:** a guided version, with a paper walkthrough, code flow and exercises, is Chapter 1 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-Learning code, built to understand how this works. It isn't production code.
+Built to understand how this works.
 
 ---
 

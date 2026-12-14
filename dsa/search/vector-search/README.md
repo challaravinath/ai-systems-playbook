@@ -10,7 +10,7 @@
 **Code:** `src/VectorSearch/Shared/` (distances, exact search, the heap), `src/VectorSearch/Ivf/` (k-means, the IVF index), `src/VectorSearch/Hnsw/` (the graph, layer search, neighbour selection). **Tests:** 145, run with `dotnet test`
 **Book:** this topic will become a chapter of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems), with the step-by-step walkthrough and the design decisions.
 
-Learning code, built to understand how this works. It isn't production code. I'll keep this page focused on the implementation, the measurements and the assumptions behind them.
+Built to understand how this works. I'll keep this page focused on the implementation, the measurements and the assumptions behind them.
 
 ---
 
