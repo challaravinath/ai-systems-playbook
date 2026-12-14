@@ -10,7 +10,7 @@ public readonly record struct LatencySummary(double Mean, double P50, double P95
 /// A mean hides the slow queries; a service is judged by its slow ones.
 ///
 /// Percentile by the nearest-rank method (ours, named so the numbers can be checked): sort the n times;
-/// the p-th percentile is the value at rank ceil(p/100 × n), counting from 1. With 1,000 queries, p99 is the
+/// the p-th percentile is the value at rank ceil(p/100 * n), counting from 1. With 1,000 queries, p99 is the
 /// 990th fastest; with 200, it is the 198th, so it rests on only 3 slower queries. Say how many were timed.
 /// </summary>
 public static class Latency
@@ -45,7 +45,7 @@ public static class Latency
         return new LatencySummary(sum / sorted.Length, Percentile(sorted, 50), Percentile(sorted, 95), Percentile(sorted, 99), sorted.Length);
     }
 
-    /// <summary>Nearest rank on an already sorted array: the value at rank ceil(p/100 × n).</summary>
+    /// <summary>Nearest rank on an already sorted array: the value at rank ceil(p/100 * n).</summary>
     internal static double Percentile(double[] sorted, double p)
     {
         if (sorted.Length == 0) throw new ArgumentException("No times.", nameof(sorted));

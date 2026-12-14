@@ -122,11 +122,11 @@ public class KMeansTests
     public void EmptyClusterGetsTheFarthestPoint()
     {
         // Points p0(0,0) p1(1,0) p2(2,0) p3(10,0). Start: c0(0,0) c1(1,0) c2(1000,1000), far from everything.
-        // Round 1: p0->c0, p1 p2 p3->c1. Cost 0+0+1+81 = 82. c1 = mean = (4.33,0). c2 is empty, so it
+        // Round 1: p0 to c0; p1 p2 p3 to c1. Cost 0+0+1+81 = 82. c1 = mean = (4.33,0). c2 is empty, so it
         //          gets the point farthest from its centroid: p3 (81). c2 = (10,0).
-        // Round 2: p0 p1 p2->c0, p3->c2. Cost 0+1+4+0 = 5. c0 = (1,0). Now c1 is empty: the farthest
+        // Round 2: p0 p1 p2 to c0; p3 to c2. Cost 0+1+4+0 = 5. c0 = (1,0). Now c1 is empty: the farthest
         //          point is p2 (4). c1 = (2,0).
-        // Round 3: p0 p1->c0, p2->c1, p3->c2. Cost 1+0+0+0 = 1. c0 = (0.5,0).
+        // Round 3: p0 p1 to c0; p2 to c1; p3 to c2. Cost 1+0+0+0 = 1. c0 = (0.5,0).
         // Round 4: nothing moves. Cost 0.25+0.25+0+0 = 0.5. Converged.
         var data = new VectorSet([0, 0, 1, 0, 2, 0, 10, 0], 2);
         var km = KMeans.TrainFrom(data, new float[] { 0, 0, 1, 0, 1000, 1000 }, maxRounds: 50);

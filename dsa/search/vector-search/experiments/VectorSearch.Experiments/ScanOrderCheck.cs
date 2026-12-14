@@ -6,8 +6,8 @@ namespace VectorSearch.Experiments;
 /// interleaved: exact; the real index; and a copy of the index's layout scanned three ways: lists in centroid
 /// order (what the index does), lists in storage order, and one flat loop with no lists at all.
 /// All five score every vector, so all must return exactly exact search's answer; checked first.
-///   copy centroid ~ real index, copy storage ~ exact  -> the jumps between lists are the cost
-///   copy storage ~ copy centroid > flat ~ exact      -> the per-list loop is the cost
+///   copy centroid ~ real index, copy storage ~ exact: the jumps between lists are the cost
+///   copy storage ~ copy centroid > flat ~ exact: the per-list loop is the cost
 ///
 /// Result 2026-12-10, clustered, nlist 2048, 200 queries, ms per query (x exact):
 ///                      Dynamic PGO on    off (DOTNET_TieredPGO=0)

@@ -2,7 +2,7 @@ namespace VectorSearch;
 
 /// <summary>
 /// Keeps the k nearest candidates seen so far in a heap of size k whose root is the worst one kept.
-/// A new candidate only has to beat the root. O(log k) per candidate. Jégou et al. 2011 do the same:
+/// A new candidate only has to beat the root. O(log k) per candidate. Jegou et al. 2011 do the same:
 /// "maintaining a Maxheap structure of fixed capacity, that stores the K smallest values seen so far."
 ///
 /// Order: lower score first; on equal scores the lower id first (a total order, ours).

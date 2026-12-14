@@ -16,7 +16,7 @@ public sealed class ExperimentSettings
     /// <summary>efSearch values every HNSW build is searched with.</summary>
     public static readonly int[] EfSearches = [10, 16, 32, 64, 128, 256, 512];
 
-    /// <summary>Default HNSW build settings: M 8, 16, 32 × efConstruction 100, 200.</summary>
+    /// <summary>Default HNSW build settings: every M in 8, 16, 32 with every efConstruction in 100, 200.</summary>
     public static readonly (int M, int EfC)[] DefaultHnswConfigs = [(8, 100), (8, 200), (16, 100), (16, 200), (32, 100), (32, 200)];
 
     readonly string[] args;

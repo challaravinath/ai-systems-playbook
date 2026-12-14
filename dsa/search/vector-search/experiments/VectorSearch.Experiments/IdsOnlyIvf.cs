@@ -1,7 +1,7 @@
 namespace VectorSearch.Experiments;
 
 /// <summary>
-/// Storage option B, kept here only to measure it against the real index (decision P4-6).
+/// Storage option B, kept here only to measure it against the real index.
 /// The lists hold ids only and point back into the original VectorSet, so nothing is copied,
 /// but a scan jumps around memory instead of reading one block. Same lists, same order, same
 /// heap as <see cref="IvfIndex"/>, so it must return exactly the same results; a test checks that.

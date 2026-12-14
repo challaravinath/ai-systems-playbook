@@ -7,8 +7,8 @@ public readonly record struct Neighbor(int Id, float Score);
 
 /// <summary>
 /// Exact k-nearest-neighbour search by brute force: score the query against every vector and keep the best k.
-/// O(n*d) to score, O(n log k) to keep the best k. It is always right, so it is the oracle the IVF index is
-/// checked against. FAISS says the same of its flat index: "It provides the baseline for results for the other indexes."
+/// O(n*d) to score, O(n log k) to keep the best k. It is always right, so it is the oracle the IVF and HNSW
+/// indexes are checked against. FAISS says the same of its flat index: "It provides the baseline for results for the other indexes."
 ///
 /// Order: a lower score is nearer; on equal scores the lower id wins. That is a total order, so the result is
 /// one exact list and a test can compare it item by item. The tie rule is ours (the same one as in Top-k).

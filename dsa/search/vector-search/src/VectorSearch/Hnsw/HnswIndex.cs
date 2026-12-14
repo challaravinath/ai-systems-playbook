@@ -13,7 +13,7 @@ namespace VectorSearch;
 /// that used for the neighbors selection".
 ///
 /// Search setting: ef, the size of the candidate list on layer 0. Larger ef: higher recall, more work.
-/// The paper uses ef ≥ K, so a search with k above ef uses k.
+/// A search with k above ef uses ef = k (ours: the layer-0 list has to hold k results to return k).
 ///
 /// Built single-threaded, in id order, with a seed: the same data and settings give the same graph (ours).
 /// No updates or deletes: the paper lists "add support for element updates and removal" as future work.
@@ -101,7 +101,11 @@ public sealed class HnswIndex : IVectorIndex
         }
     }
 
-    /// <summary>Adds from -> to. If that puts from over its limit, keeps from's nearest neighbours only.</summary>
+    /// <summary>
+    /// Adds a link from node from to node to. If that puts from over its limit, from's list is cut back to the
+    /// layer's limit with the same selection used for a new node (Simple: the nearest; Heuristic: Alg. 4,
+    /// which can keep fewer).
+    /// </summary>
     internal void AddLink(int from, int to, int layer)
     {
         var current = graph.Neighbors(from, layer);

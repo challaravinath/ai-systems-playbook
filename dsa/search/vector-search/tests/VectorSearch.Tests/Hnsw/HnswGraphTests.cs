@@ -58,7 +58,7 @@ public class HnswGraphTests
         g.SetNeighbors(0, 1, [1]);
         Assert.Equal([1, 2, 3], g.Neighbors(0, 0).ToArray());
         Assert.Equal([1], g.Neighbors(0, 1).ToArray());
-        Assert.True(g.Neighbors(1, 0).IsEmpty);   // 0 -> 1 does not add 1 -> 0
+        Assert.True(g.Neighbors(1, 0).IsEmpty);   // a link from 0 to 1 does not add one from 1 to 0
         Assert.True(g.Neighbors(1, 1).IsEmpty);
     }
 

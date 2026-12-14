@@ -2,7 +2,7 @@ namespace VectorSearch;
 
 /// <summary>
 /// IVF (inverted file) index. Every vector goes into the list of its nearest k-means centroid. A query ranks
-/// the centroids, scans only the nprobe nearest lists, and keeps the best k. Jégou et al. 2011: "To avoid
+/// the centroids, scans only the nprobe nearest lists, and keeps the best k. Jegou et al. 2011: "To avoid
 /// exhaustive search we combine an inverted file system [26] with the asymmetric distance computation".
 ///
 /// It can miss: "The failure case appears when the cell of the nearest neighbor of a given query is not
@@ -14,7 +14,7 @@ namespace VectorSearch;
 ///
 /// Metric: lists are always chosen by squared L2 to the centroids, the same rule that filled them. Inside the
 /// lists, vectors are scored with the index metric. Dot is allowed only for unit-length vectors (data and
-/// query): for those, FAISS notes ‖x − y‖² = 2 − 2⟨x, y⟩, so L2 and dot rank alike. Dot on vectors that are
+/// query): for those, FAISS notes ||x - y||^2 = 2 - 2<x, y>, so L2 and dot rank alike. Dot on vectors that are
 /// not unit length is left out on purpose.
 ///
 /// Search only reads, so many threads can search at once.

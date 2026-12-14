@@ -13,10 +13,11 @@ namespace VectorSearch.Experiments;
 ///      searches reversed on every other repeat.
 /// Reported: medians over the repeats, and spread = (max - min) / median of the mean.
 ///
-/// Why step 1 is not pinned: .NET first runs a method as quickly compiled, unoptimized code and recompiles it
-/// optimized on a background thread once it is hot. Timed pinned with no such warm-up, IVF scanning every list
-/// took 182 ms per query on SIFT1M; with tiering off (DOTNET_TieredCompilation=0) the same code took 29 ms,
-/// the same as exact search doing the same work (2026-12-10, see the note in ChildRunner.cs).
+/// Why a warm-up: .NET first runs a method as quickly compiled code and recompiles it optimized on a background
+/// thread once it is hot, so timing starts only when the JIT compiles nothing new. It runs unpinned as a
+/// precaution, so the background compile does not compete with the pinned timing thread; on 2026-12-10 an
+/// unpinned warm-up did not change the slowdown, so this is a guard, not a measured fix. The 2026-12-10 slowdown (IVF at 182 ms against about 24 ms for exact search on SIFT1M) was the
+/// code dynamic PGO made, not a missing warm-up; see the note in ChildRunner.cs.
 /// </summary>
 public static class Timing
 {

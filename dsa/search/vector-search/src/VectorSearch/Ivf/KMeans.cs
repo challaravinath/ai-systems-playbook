@@ -2,7 +2,7 @@ namespace VectorSearch;
 
 /// <summary>
 /// k-means clustering with squared L2. It groups vectors into k clusters, each with a centroid.
-/// The IVF index (next step) keeps one list per centroid. Jégou et al. 2011: "a codebook is learned using
+/// The IVF index keeps one list per centroid. Jegou et al. 2011: "a codebook is learned using
 /// k-means, producing a quantizer qc, referred to as the coarse quantizer".
 ///
 /// One round = assign every point to its nearest centroid, then move each centroid to the mean of its points.
