@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace VectorSearch.Experiments;
 
 /// <summary>
@@ -8,7 +10,8 @@ namespace VectorSearch.Experiments;
 ///   local intrinsic dimension (maximum-likelihood estimate over the 100 nearest):
 ///     LID = -1 / mean over i &lt; 100 of ln(d_i / d_100). Higher means the data around the query spreads
 ///     in more directions.
-/// Distances are L2 (square roots of the squared L2 scores). Medians over the queries are printed.
+/// Distances are L2 (square roots of the squared L2 scores). Medians over the queries are logged and written
+/// to difficulty{suffix}.md in the output folder.
 /// </summary>
 public static class DataDifficulty
 {
@@ -38,7 +41,28 @@ public static class DataDifficulty
             lid[q] = -1.0 / (sum / used);
         });
 
-        ChildRunner.Log($"difficulty {Dataset.Title(s)}: {nq} queries, medians: relative contrast at 1 = {Timing.Median(rc1):F2}, at 10 = {Timing.Median(rc10):F2}, local intrinsic dimension (100 nearest) = {Timing.Median(lid):F1}");
+        double m1 = Timing.Median(rc1), m10 = Timing.Median(rc10), mLid = Timing.Median(lid);
+        Directory.CreateDirectory(s.OutDir);
+        string file = Path.Combine(s.OutDir, $"difficulty{s.ResultsSuffix}.md");
+        File.WriteAllText(file, Report(Dataset.Title(s), RunInfo.MachineLine(s), Dataset.Describe(s), nq, m1, m10, mLid));
+        ChildRunner.Log($"difficulty {Dataset.Title(s)}: {nq} queries, medians: relative contrast at 1 = {m1:F2}, at 10 = {m10:F2}, local intrinsic dimension (100 nearest) = {mLid:F1}; wrote {file}");
         return 0;
     }
+
+    /// <summary>The report: the three medians, with how they were measured.</summary>
+    internal static string Report(string title, string machineLine, string data, int queries, double rc1, double rc10, double lid) =>
+        string.Create(CultureInfo.InvariantCulture, $"""
+        # How hard {title} is for nearest-neighbour search
+
+        {machineLine}
+        Data: {data}
+        Measured from exact distances only (no index, no timing), on the first {queries:N0} queries, medians over the queries. L2 distances (square roots of squared L2).
+
+        | Measure | Median |
+        |---|---|
+        | Relative contrast at 1 (mean distance to {RandomSample:N0} random base vectors / distance to the nearest) | {rc1:F2} |
+        | Relative contrast at 10 (the same, over the distance to the 10th nearest) | {rc10:F2} |
+        | Local intrinsic dimension (maximum-likelihood estimate over the {Nearest} nearest) | {lid:F1} |
+
+        """);
 }

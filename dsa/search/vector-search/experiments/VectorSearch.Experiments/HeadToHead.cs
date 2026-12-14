@@ -10,7 +10,7 @@ namespace VectorSearch.Experiments;
 ///   build      each on the same pinned core (IVF's k-means and list assignment are parallel elsewhere; here both
 ///              get one core, so build times compare like for like)
 ///   memory     managed heap the build added. IVF stores its own copy of the vectors in list order; HNSW reads the
-///              shared base set, so its figure is the graph only. The report says so.
+///              shared base set, so its figure is the graph plus one thread's visited array. The report says so.
 ///   recall     recall@10 and distances per query over all queries, re-measured (not copied from the sweep)
 ///   latency    Timing.Interleaved for both: warmed up until steady, then pinned; repeats alternate which index goes first
 ///
@@ -36,7 +36,7 @@ public static class HeadToHead
         md.AppendLine($"Data: {Dataset.Describe(s)} Squared L2, k = {K}, seed {Seed}.");
         md.AppendLine($"Settings: for each target, the setting with the lowest mean time in that index's own sweep whose recall@10 reaches the target (IVF rows whose sweep time was not trusted are skipped). Sweeps read from results{s.ResultsSuffix}.csv and results-hnsw{s.ResultsSuffix}.csv.");
         md.AppendLine($"Both indexes rebuilt in one fresh process per target and built on the same pinned core. Recall@10 and distances per query re-measured over all queries. {Timing.Method(s.TimedQueries)}");
-        md.AppendLine("Memory: managed heap added by the build. IVF keeps its own copy of the vectors in list order, so its figure includes them; HNSW reads the shared base vectors, so its figure is the graph only.").AppendLine();
+        md.AppendLine("Memory: managed heap added by the build. IVF keeps its own copy of the vectors in list order, so its figure includes them; HNSW reads the shared base vectors, so its figure is the graph plus one search thread's visited array (n ints, 3.8 MB at 1,000,000).").AppendLine();
 
         foreach (double target in OperatingPoints.Targets)
         {

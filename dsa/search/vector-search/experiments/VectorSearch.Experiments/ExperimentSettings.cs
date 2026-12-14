@@ -62,7 +62,10 @@ public sealed class ExperimentSettings
     /// <summary>Null when the command line has no data folder.</summary>
     public static ExperimentSettings? Parse(string[] args) => args.Length < 1 || args[0].StartsWith("--") ? null : new(args);
 
-    public const string Usage = "usage: <data folder> [--data name] [--out dir] [--machine name] [--quick] [--index hnsw] [--configs \"M:efC,...\"] [--n N]";
+    public const string Usage =
+        "usage: <data folder> [--data name] [--out dir] [--machine name] [--quick] [--index hnsw] [--configs \"M:efC,...\"] [--n N]\n" +
+        "       [--part generate [--spread S] | compare --sweeps <folder> | difficulty | scan-order [--nlist N]]\n" +
+        "Results go to --out, or to a results folder next to the program (experiments/VectorSearch.Experiments/bin/Release/net10.0/results) when --out is not given.";
 
     /// <summary>The value after <paramref name="name"/>, or null.</summary>
     public string? Arg(string name)

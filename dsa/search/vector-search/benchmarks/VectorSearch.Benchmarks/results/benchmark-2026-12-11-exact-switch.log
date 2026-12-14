@@ -1,0 +1,442 @@
+// Validating benchmarks:
+// ***** BenchmarkRunner: Start   *****
+// ***** Found 4 benchmark(s) in total *****
+// ***** Building 1 exe(s) in Parallel: Start   *****
+// start dotnet  restore --nodeReuse:false /p:UseSharedCompilation=false /p:Deterministic=true /p:Optimize=true /p:ArtifactsPath="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1/" /p:OutDir="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0/" /p:OutputPath="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0/" /p:PublishDir="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\publish/" in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1
+// command took 1.34 sec and exited with 0
+// start dotnet  build -c Release --no-restore --nodeReuse:false /p:UseSharedCompilation=false /p:Deterministic=true /p:Optimize=true /p:ArtifactsPath="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1/" /p:OutDir="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0/" /p:OutputPath="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0/" /p:PublishDir="<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\publish/" --output "<repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0/" in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1
+// command took 9.3 sec and exited with 0
+// ***** Done, took 00:00:10 (10.69 sec)   *****
+// Found 4 benchmarks:
+//   SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=exact]
+//   SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ids-only-2048-64]
+//   SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-1024-32]
+//   SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-2048-64]
+
+Setup power plan (GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c FriendlyName: High performance)
+// **************************
+// Benchmark: SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=exact]
+// *** Execute ***
+// Launch: 1 / 1
+// Execute: dotnet VectorSearch.Benchmarks-Job-LDGXYW-1.dll --anonymousPipes 1256 1312 --benchmarkName "VectorSearch.Benchmarks.SearchBenchmarks.Search(Setting: \"exact\")" --job "Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5" --benchmarkId 0 in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0
+// BeforeAnythingElse
+
+// Benchmark Process Environment Information:
+// BenchmarkDotNet v0.15.8
+// Runtime=.NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+// GC=Concurrent Workstation
+// HardwareIntrinsics=AVX2+BMI1+BMI2+F16C+FMA+LZCNT+MOVBE,AVX,SSE3+SSSE3+SSE4.1+SSE4.2+POPCNT,X86Base+SSE+SSE2,AES+PCLMUL,AvxVnni,SERIALIZE VectorSize=256
+// Job: Job-UNUMVU(Affinity=1, IterationCount=15, LaunchCount=1, WarmupCount=5)
+
+OverheadJitting  1: 20 op, 154600.00 ns, 7.7300 us/op
+WorkloadJitting  1: 20 op, 478563100.00 ns, 23.9282 ms/op
+
+OverheadJitting  2: 20 op, 100.00 ns, 5.0000 ns/op
+WorkloadJitting  2: 20 op, 460422200.00 ns, 23.0211 ms/op
+
+WorkloadWarmup   1: 20 op, 446199700.00 ns, 22.3100 ms/op
+WorkloadWarmup   2: 20 op, 443510500.00 ns, 22.1755 ms/op
+WorkloadWarmup   3: 20 op, 445912000.00 ns, 22.2956 ms/op
+WorkloadWarmup   4: 20 op, 466100900.00 ns, 23.3050 ms/op
+WorkloadWarmup   5: 20 op, 448815000.00 ns, 22.4408 ms/op
+
+// BeforeActualRun
+WorkloadActual   1: 20 op, 443744800.00 ns, 22.1872 ms/op
+WorkloadActual   2: 20 op, 450533000.00 ns, 22.5267 ms/op
+WorkloadActual   3: 20 op, 447080500.00 ns, 22.3540 ms/op
+WorkloadActual   4: 20 op, 451496400.00 ns, 22.5748 ms/op
+WorkloadActual   5: 20 op, 455790200.00 ns, 22.7895 ms/op
+WorkloadActual   6: 20 op, 444929000.00 ns, 22.2465 ms/op
+WorkloadActual   7: 20 op, 1122219000.00 ns, 56.1110 ms/op
+WorkloadActual   8: 20 op, 1190674000.00 ns, 59.5337 ms/op
+WorkloadActual   9: 20 op, 1191220300.00 ns, 59.5610 ms/op
+WorkloadActual  10: 20 op, 1193611300.00 ns, 59.6806 ms/op
+WorkloadActual  11: 20 op, 1197676400.00 ns, 59.8838 ms/op
+WorkloadActual  12: 20 op, 1191131000.00 ns, 59.5566 ms/op
+WorkloadActual  13: 20 op, 1195613300.00 ns, 59.7807 ms/op
+WorkloadActual  14: 20 op, 1211672300.00 ns, 60.5836 ms/op
+WorkloadActual  15: 20 op, 1196499900.00 ns, 59.8250 ms/op
+
+// AfterActualRun
+WorkloadResult   1: 20 op, 443744800.00 ns, 22.1872 ms/op
+WorkloadResult   2: 20 op, 450533000.00 ns, 22.5267 ms/op
+WorkloadResult   3: 20 op, 447080500.00 ns, 22.3540 ms/op
+WorkloadResult   4: 20 op, 451496400.00 ns, 22.5748 ms/op
+WorkloadResult   5: 20 op, 455790200.00 ns, 22.7895 ms/op
+WorkloadResult   6: 20 op, 444929000.00 ns, 22.2465 ms/op
+WorkloadResult   7: 20 op, 1122219000.00 ns, 56.1110 ms/op
+WorkloadResult   8: 20 op, 1190674000.00 ns, 59.5337 ms/op
+WorkloadResult   9: 20 op, 1191220300.00 ns, 59.5610 ms/op
+WorkloadResult  10: 20 op, 1193611300.00 ns, 59.6806 ms/op
+WorkloadResult  11: 20 op, 1197676400.00 ns, 59.8838 ms/op
+WorkloadResult  12: 20 op, 1191131000.00 ns, 59.5566 ms/op
+WorkloadResult  13: 20 op, 1195613300.00 ns, 59.7807 ms/op
+WorkloadResult  14: 20 op, 1211672300.00 ns, 60.5836 ms/op
+WorkloadResult  15: 20 op, 1196499900.00 ns, 59.8250 ms/op
+// GC:  0 0 0 5136 20
+// Threading:  0 0 20
+
+// AfterAll
+// Benchmark Process 15096 has exited with code 0.
+
+Mean = 44.613 ms, StdErr = 4.844 ms (10.86%), N = 15, StdDev = 18.759 ms
+Min = 22.187 ms, Q1 = 22.551 ms, Median = 59.534 ms, Q3 = 59.731 ms, Max = 60.584 ms
+IQR = 37.180 ms, LowerFence = -33.219 ms, UpperFence = 115.500 ms
+ConfidenceInterval = [24.558 ms; 64.668 ms] (CI 99.9%), Margin = 20.055 ms (44.95% of Mean)
+Skewness = -0.36, Kurtosis = 1.02, MValue = 3.33
+
+// ** Remained 3 (75.0%) benchmark(s) to run. Estimated finish 2026-12-11 6:30 (0h 1m from now) **
+Setup power plan (GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c FriendlyName: High performance)
+// **************************
+// Benchmark: SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ids-only-2048-64]
+// *** Execute ***
+// Launch: 1 / 1
+// Execute: dotnet VectorSearch.Benchmarks-Job-LDGXYW-1.dll --anonymousPipes 1228 1260 --benchmarkName "VectorSearch.Benchmarks.SearchBenchmarks.Search(Setting: \"ids-only-2048-64\")" --job "Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5" --benchmarkId 1 in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0
+// BeforeAnythingElse
+
+// Benchmark Process Environment Information:
+// BenchmarkDotNet v0.15.8
+// Runtime=.NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+// GC=Concurrent Workstation
+// HardwareIntrinsics=AVX2+BMI1+BMI2+F16C+FMA+LZCNT+MOVBE,AVX,SSE3+SSSE3+SSE4.1+SSE4.2+POPCNT,X86Base+SSE+SSE2,AES+PCLMUL,AvxVnni,SERIALIZE VectorSize=256
+// Job: Job-UNUMVU(Affinity=1, IterationCount=15, LaunchCount=1, WarmupCount=5)
+
+OverheadJitting  1: 20 op, 155100.00 ns, 7.7550 us/op
+WorkloadJitting  1: 20 op, 96826200.00 ns, 4.8413 ms/op
+
+WorkloadPilot    1: 40 op, 154719900.00 ns, 3.8680 ms/op
+WorkloadPilot    2: 60 op, 227786100.00 ns, 3.7964 ms/op
+WorkloadPilot    3: 80 op, 302578500.00 ns, 3.7822 ms/op
+WorkloadPilot    4: 100 op, 381939300.00 ns, 3.8194 ms/op
+WorkloadPilot    5: 120 op, 451223500.00 ns, 3.7602 ms/op
+WorkloadPilot    6: 140 op, 564411100.00 ns, 4.0315 ms/op
+
+WorkloadWarmup   1: 140 op, 509361300.00 ns, 3.6383 ms/op
+WorkloadWarmup   2: 140 op, 509260100.00 ns, 3.6376 ms/op
+WorkloadWarmup   3: 140 op, 510195500.00 ns, 3.6443 ms/op
+WorkloadWarmup   4: 140 op, 524247900.00 ns, 3.7446 ms/op
+WorkloadWarmup   5: 140 op, 508154400.00 ns, 3.6297 ms/op
+
+// BeforeActualRun
+WorkloadActual   1: 140 op, 505389700.00 ns, 3.6099 ms/op
+WorkloadActual   2: 140 op, 507844700.00 ns, 3.6275 ms/op
+WorkloadActual   3: 140 op, 500314300.00 ns, 3.5737 ms/op
+WorkloadActual   4: 140 op, 505146300.00 ns, 3.6082 ms/op
+WorkloadActual   5: 140 op, 522715100.00 ns, 3.7337 ms/op
+WorkloadActual   6: 140 op, 506682200.00 ns, 3.6192 ms/op
+WorkloadActual   7: 140 op, 504178100.00 ns, 3.6013 ms/op
+WorkloadActual   8: 140 op, 508470900.00 ns, 3.6319 ms/op
+WorkloadActual   9: 140 op, 505324200.00 ns, 3.6095 ms/op
+WorkloadActual  10: 140 op, 534296100.00 ns, 3.8164 ms/op
+WorkloadActual  11: 140 op, 511010200.00 ns, 3.6501 ms/op
+WorkloadActual  12: 140 op, 511191500.00 ns, 3.6514 ms/op
+WorkloadActual  13: 140 op, 510082700.00 ns, 3.6434 ms/op
+WorkloadActual  14: 140 op, 511877300.00 ns, 3.6563 ms/op
+WorkloadActual  15: 140 op, 511073800.00 ns, 3.6505 ms/op
+
+// AfterActualRun
+WorkloadResult   1: 140 op, 505389700.00 ns, 3.6099 ms/op
+WorkloadResult   2: 140 op, 507844700.00 ns, 3.6275 ms/op
+WorkloadResult   3: 140 op, 500314300.00 ns, 3.5737 ms/op
+WorkloadResult   4: 140 op, 505146300.00 ns, 3.6082 ms/op
+WorkloadResult   5: 140 op, 506682200.00 ns, 3.6192 ms/op
+WorkloadResult   6: 140 op, 504178100.00 ns, 3.6013 ms/op
+WorkloadResult   7: 140 op, 508470900.00 ns, 3.6319 ms/op
+WorkloadResult   8: 140 op, 505324200.00 ns, 3.6095 ms/op
+WorkloadResult   9: 140 op, 511010200.00 ns, 3.6501 ms/op
+WorkloadResult  10: 140 op, 511191500.00 ns, 3.6514 ms/op
+WorkloadResult  11: 140 op, 510082700.00 ns, 3.6434 ms/op
+WorkloadResult  12: 140 op, 511877300.00 ns, 3.6563 ms/op
+WorkloadResult  13: 140 op, 511073800.00 ns, 3.6505 ms/op
+// GC:  0 0 0 188160 140
+// Threading:  0 0 140
+
+// AfterAll
+// Benchmark Process 2864 has exited with code 0.
+
+Mean = 3.626 ms, StdErr = 0.007 ms (0.19%), N = 13, StdDev = 0.025 ms
+Min = 3.574 ms, Q1 = 3.609 ms, Median = 3.627 ms, Q3 = 3.650 ms, Max = 3.656 ms
+IQR = 0.041 ms, LowerFence = 3.549 ms, UpperFence = 3.711 ms
+ConfidenceInterval = [3.596 ms; 3.655 ms] (CI 99.9%), Margin = 0.030 ms (0.82% of Mean)
+Skewness = -0.44, Kurtosis = 2.07, MValue = 2
+
+// ** Remained 2 (50.0%) benchmark(s) to run. Estimated finish 2026-12-11 6:32 (0h 1m from now) **
+Setup power plan (GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c FriendlyName: High performance)
+// **************************
+// Benchmark: SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-1024-32]
+// *** Execute ***
+// Launch: 1 / 1
+// Execute: dotnet VectorSearch.Benchmarks-Job-LDGXYW-1.dll --anonymousPipes 1228 1260 --benchmarkName "VectorSearch.Benchmarks.SearchBenchmarks.Search(Setting: \"ivf-1024-32\")" --job "Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5" --benchmarkId 2 in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0
+// BeforeAnythingElse
+
+// Benchmark Process Environment Information:
+// BenchmarkDotNet v0.15.8
+// Runtime=.NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+// GC=Concurrent Workstation
+// HardwareIntrinsics=AVX2+BMI1+BMI2+F16C+FMA+LZCNT+MOVBE,AVX,SSE3+SSSE3+SSE4.1+SSE4.2+POPCNT,X86Base+SSE+SSE2,AES+PCLMUL,AvxVnni,SERIALIZE VectorSize=256
+// Job: Job-UNUMVU(Affinity=1, IterationCount=15, LaunchCount=1, WarmupCount=5)
+
+OverheadJitting  1: 20 op, 149600.00 ns, 7.4800 us/op
+WorkloadJitting  1: 20 op, 49758900.00 ns, 2.4879 ms/op
+
+WorkloadPilot    1: 40 op, 87701300.00 ns, 2.1925 ms/op
+WorkloadPilot    2: 60 op, 130911900.00 ns, 2.1819 ms/op
+WorkloadPilot    3: 80 op, 172693900.00 ns, 2.1587 ms/op
+WorkloadPilot    4: 100 op, 207117500.00 ns, 2.0712 ms/op
+WorkloadPilot    5: 120 op, 250416000.00 ns, 2.0868 ms/op
+WorkloadPilot    6: 140 op, 297983900.00 ns, 2.1285 ms/op
+WorkloadPilot    7: 160 op, 329339200.00 ns, 2.0584 ms/op
+WorkloadPilot    8: 180 op, 374838700.00 ns, 2.0824 ms/op
+WorkloadPilot    9: 200 op, 277440000.00 ns, 1.3872 ms/op
+WorkloadPilot   10: 220 op, 200902800.00 ns, 913.1945 us/op
+WorkloadPilot   11: 240 op, 215117500.00 ns, 896.3229 us/op
+WorkloadPilot   12: 260 op, 234071800.00 ns, 900.2762 us/op
+WorkloadPilot   13: 280 op, 253096400.00 ns, 903.9157 us/op
+WorkloadPilot   14: 300 op, 272909800.00 ns, 909.6993 us/op
+WorkloadPilot   15: 320 op, 288906900.00 ns, 902.8341 us/op
+WorkloadPilot   16: 640 op, 598860600.00 ns, 935.7197 us/op
+
+WorkloadWarmup   1: 640 op, 571187200.00 ns, 892.4800 us/op
+WorkloadWarmup   2: 640 op, 582115500.00 ns, 909.5555 us/op
+WorkloadWarmup   3: 640 op, 588841500.00 ns, 920.0648 us/op
+WorkloadWarmup   4: 640 op, 626154100.00 ns, 978.3658 us/op
+WorkloadWarmup   5: 640 op, 667159500.00 ns, 1.0424 ms/op
+
+// BeforeActualRun
+WorkloadActual   1: 640 op, 613420900.00 ns, 958.4702 us/op
+WorkloadActual   2: 640 op, 674336300.00 ns, 1.0537 ms/op
+WorkloadActual   3: 640 op, 615887400.00 ns, 962.3241 us/op
+WorkloadActual   4: 640 op, 611362700.00 ns, 955.2542 us/op
+WorkloadActual   5: 640 op, 585656900.00 ns, 915.0889 us/op
+WorkloadActual   6: 640 op, 574495200.00 ns, 897.6488 us/op
+WorkloadActual   7: 640 op, 578259800.00 ns, 903.5309 us/op
+WorkloadActual   8: 640 op, 597567500.00 ns, 933.6992 us/op
+WorkloadActual   9: 640 op, 591166000.00 ns, 923.6969 us/op
+WorkloadActual  10: 640 op, 604459500.00 ns, 944.4680 us/op
+WorkloadActual  11: 640 op, 586044400.00 ns, 915.6944 us/op
+WorkloadActual  12: 640 op, 577535100.00 ns, 902.3986 us/op
+WorkloadActual  13: 640 op, 596480700.00 ns, 932.0011 us/op
+WorkloadActual  14: 640 op, 633794900.00 ns, 990.3045 us/op
+WorkloadActual  15: 640 op, 597565100.00 ns, 933.6955 us/op
+
+// AfterActualRun
+WorkloadResult   1: 640 op, 613420900.00 ns, 958.4702 us/op
+WorkloadResult   2: 640 op, 615887400.00 ns, 962.3241 us/op
+WorkloadResult   3: 640 op, 611362700.00 ns, 955.2542 us/op
+WorkloadResult   4: 640 op, 585656900.00 ns, 915.0889 us/op
+WorkloadResult   5: 640 op, 574495200.00 ns, 897.6488 us/op
+WorkloadResult   6: 640 op, 578259800.00 ns, 903.5309 us/op
+WorkloadResult   7: 640 op, 597567500.00 ns, 933.6992 us/op
+WorkloadResult   8: 640 op, 591166000.00 ns, 923.6969 us/op
+WorkloadResult   9: 640 op, 604459500.00 ns, 944.4680 us/op
+WorkloadResult  10: 640 op, 586044400.00 ns, 915.6944 us/op
+WorkloadResult  11: 640 op, 577535100.00 ns, 902.3986 us/op
+WorkloadResult  12: 640 op, 596480700.00 ns, 932.0011 us/op
+WorkloadResult  13: 640 op, 633794900.00 ns, 990.3045 us/op
+WorkloadResult  14: 640 op, 597565100.00 ns, 933.6955 us/op
+// GC:  0 0 0 532480 640
+// Threading:  0 0 640
+
+// AfterAll
+// Benchmark Process 11524 has exited with code 0.
+
+Mean = 933.448 us, StdErr = 7.102 us (0.76%), N = 14, StdDev = 26.573 us
+Min = 897.649 us, Q1 = 915.240 us, Median = 932.848 us, Q3 = 952.558 us, Max = 990.305 us
+IQR = 37.317 us, LowerFence = 859.264 us, UpperFence = 1,008.534 us
+ConfidenceInterval = [903.472 us; 963.425 us] (CI 99.9%), Margin = 29.976 us (3.21% of Mean)
+Skewness = 0.46, Kurtosis = 2.2, MValue = 2
+
+// ** Remained 1 (25.0%) benchmark(s) to run. Estimated finish 2026-12-11 6:32 (0h 0m from now) **
+Setup power plan (GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c FriendlyName: High performance)
+// **************************
+// Benchmark: SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-2048-64]
+// *** Execute ***
+// Launch: 1 / 1
+// Execute: dotnet VectorSearch.Benchmarks-Job-LDGXYW-1.dll --anonymousPipes 1340 1332 --benchmarkName "VectorSearch.Benchmarks.SearchBenchmarks.Search(Setting: \"ivf-2048-64\")" --job "Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5" --benchmarkId 3 in <repo>\dsa\search\vector-search\benchmarks\VectorSearch.Benchmarks\bin\Release\net10.0\VectorSearch.Benchmarks-Job-LDGXYW-1\bin\Release\net10.0
+// BeforeAnythingElse
+
+// Benchmark Process Environment Information:
+// BenchmarkDotNet v0.15.8
+// Runtime=.NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+// GC=Concurrent Workstation
+// HardwareIntrinsics=AVX2+BMI1+BMI2+F16C+FMA+LZCNT+MOVBE,AVX,SSE3+SSSE3+SSE4.1+SSE4.2+POPCNT,X86Base+SSE+SSE2,AES+PCLMUL,AvxVnni,SERIALIZE VectorSize=256
+// Job: Job-UNUMVU(Affinity=1, IterationCount=15, LaunchCount=1, WarmupCount=5)
+
+OverheadJitting  1: 20 op, 222100.00 ns, 11.1050 us/op
+WorkloadJitting  1: 20 op, 63239100.00 ns, 3.1620 ms/op
+
+WorkloadPilot    1: 40 op, 113332700.00 ns, 2.8333 ms/op
+WorkloadPilot    2: 60 op, 167897500.00 ns, 2.7983 ms/op
+WorkloadPilot    3: 80 op, 219985600.00 ns, 2.7498 ms/op
+WorkloadPilot    4: 100 op, 271325700.00 ns, 2.7133 ms/op
+WorkloadPilot    5: 120 op, 347744200.00 ns, 2.8979 ms/op
+WorkloadPilot    6: 140 op, 370423600.00 ns, 2.6459 ms/op
+WorkloadPilot    7: 160 op, 345809000.00 ns, 2.1613 ms/op
+WorkloadPilot    8: 180 op, 190428400.00 ns, 1.0579 ms/op
+WorkloadPilot    9: 200 op, 211296000.00 ns, 1.0565 ms/op
+WorkloadPilot   10: 220 op, 231693000.00 ns, 1.0532 ms/op
+WorkloadPilot   11: 240 op, 253795800.00 ns, 1.0575 ms/op
+WorkloadPilot   12: 260 op, 278170000.00 ns, 1.0699 ms/op
+WorkloadPilot   13: 280 op, 299455700.00 ns, 1.0695 ms/op
+WorkloadPilot   14: 300 op, 331991200.00 ns, 1.1066 ms/op
+WorkloadPilot   15: 320 op, 344835500.00 ns, 1.0776 ms/op
+WorkloadPilot   16: 640 op, 715466600.00 ns, 1.1179 ms/op
+
+WorkloadWarmup   1: 640 op, 698361100.00 ns, 1.0912 ms/op
+WorkloadWarmup   2: 640 op, 691712100.00 ns, 1.0808 ms/op
+WorkloadWarmup   3: 640 op, 699458300.00 ns, 1.0929 ms/op
+WorkloadWarmup   4: 640 op, 704611100.00 ns, 1.1010 ms/op
+WorkloadWarmup   5: 640 op, 697373200.00 ns, 1.0896 ms/op
+
+// BeforeActualRun
+WorkloadActual   1: 640 op, 702484300.00 ns, 1.0976 ms/op
+WorkloadActual   2: 640 op, 697291800.00 ns, 1.0895 ms/op
+WorkloadActual   3: 640 op, 714365000.00 ns, 1.1162 ms/op
+WorkloadActual   4: 640 op, 690595000.00 ns, 1.0791 ms/op
+WorkloadActual   5: 640 op, 689424400.00 ns, 1.0772 ms/op
+WorkloadActual   6: 640 op, 694603000.00 ns, 1.0853 ms/op
+WorkloadActual   7: 640 op, 677702000.00 ns, 1.0589 ms/op
+WorkloadActual   8: 640 op, 685879600.00 ns, 1.0717 ms/op
+WorkloadActual   9: 640 op, 669907500.00 ns, 1.0467 ms/op
+WorkloadActual  10: 640 op, 672086900.00 ns, 1.0501 ms/op
+WorkloadActual  11: 640 op, 676585500.00 ns, 1.0572 ms/op
+WorkloadActual  12: 640 op, 668038100.00 ns, 1.0438 ms/op
+WorkloadActual  13: 640 op, 667181800.00 ns, 1.0425 ms/op
+WorkloadActual  14: 640 op, 665999100.00 ns, 1.0406 ms/op
+WorkloadActual  15: 640 op, 671180600.00 ns, 1.0487 ms/op
+
+// AfterActualRun
+WorkloadResult   1: 640 op, 702484300.00 ns, 1.0976 ms/op
+WorkloadResult   2: 640 op, 697291800.00 ns, 1.0895 ms/op
+WorkloadResult   3: 640 op, 714365000.00 ns, 1.1162 ms/op
+WorkloadResult   4: 640 op, 690595000.00 ns, 1.0791 ms/op
+WorkloadResult   5: 640 op, 689424400.00 ns, 1.0772 ms/op
+WorkloadResult   6: 640 op, 694603000.00 ns, 1.0853 ms/op
+WorkloadResult   7: 640 op, 677702000.00 ns, 1.0589 ms/op
+WorkloadResult   8: 640 op, 685879600.00 ns, 1.0717 ms/op
+WorkloadResult   9: 640 op, 669907500.00 ns, 1.0467 ms/op
+WorkloadResult  10: 640 op, 672086900.00 ns, 1.0501 ms/op
+WorkloadResult  11: 640 op, 676585500.00 ns, 1.0572 ms/op
+WorkloadResult  12: 640 op, 668038100.00 ns, 1.0438 ms/op
+WorkloadResult  13: 640 op, 667181800.00 ns, 1.0425 ms/op
+WorkloadResult  14: 640 op, 665999100.00 ns, 1.0406 ms/op
+WorkloadResult  15: 640 op, 671180600.00 ns, 1.0487 ms/op
+// GC:  0 0 0 860160 640
+// Threading:  0 0 640
+
+// AfterAll
+// Benchmark Process 30952 has exited with code 0.
+
+Mean = 1.067 ms, StdErr = 0.006 ms (0.56%), N = 15, StdDev = 0.023 ms
+Min = 1.041 ms, Q1 = 1.048 ms, Median = 1.059 ms, Q3 = 1.082 ms, Max = 1.116 ms
+IQR = 0.034 ms, LowerFence = 0.996 ms, UpperFence = 1.134 ms
+ConfidenceInterval = [1.042 ms; 1.092 ms] (CI 99.9%), Margin = 0.025 ms (2.32% of Mean)
+Skewness = 0.55, Kurtosis = 2.01, MValue = 2
+
+// ** Remained 0 (0.0%) benchmark(s) to run. Estimated finish 2026-12-11 6:33 (0h 0m from now) **
+Successfully reverted power plan (GUID: 381b4222-f694-41f0-9685-ff5bb260df2e FriendlyName: Balanced)
+// ***** BenchmarkRunner: Finish  *****
+
+// * Export *
+  <output folder>\results\VectorSearch.Benchmarks.SearchBenchmarks-report.csv
+  <output folder>\results\VectorSearch.Benchmarks.SearchBenchmarks-report-github.md
+  <output folder>\results\VectorSearch.Benchmarks.SearchBenchmarks-report.html
+
+// * Detailed results *
+SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=exact]
+Runtime = .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3; GC = Concurrent Workstation
+Mean = 44.613 ms, StdErr = 4.844 ms (10.86%), N = 15, StdDev = 18.759 ms
+Min = 22.187 ms, Q1 = 22.551 ms, Median = 59.534 ms, Q3 = 59.731 ms, Max = 60.584 ms
+IQR = 37.180 ms, LowerFence = -33.219 ms, UpperFence = 115.500 ms
+ConfidenceInterval = [24.558 ms; 64.668 ms] (CI 99.9%), Margin = 20.055 ms (44.95% of Mean)
+Skewness = -0.36, Kurtosis = 1.02, MValue = 3.33
+-------------------- Histogram --------------------
+[12.204 ms ; 32.472 ms) | @@@@@@
+[32.472 ms ; 48.364 ms) | 
+[48.364 ms ; 70.567 ms) | @@@@@@@@@
+---------------------------------------------------
+
+SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ids-only-2048-64]
+Runtime = .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3; GC = Concurrent Workstation
+Mean = 3.626 ms, StdErr = 0.007 ms (0.19%), N = 13, StdDev = 0.025 ms
+Min = 3.574 ms, Q1 = 3.609 ms, Median = 3.627 ms, Q3 = 3.650 ms, Max = 3.656 ms
+IQR = 0.041 ms, LowerFence = 3.549 ms, UpperFence = 3.711 ms
+ConfidenceInterval = [3.596 ms; 3.655 ms] (CI 99.9%), Margin = 0.030 ms (0.82% of Mean)
+Skewness = -0.44, Kurtosis = 2.07, MValue = 2
+-------------------- Histogram --------------------
+[3.560 ms ; 3.670 ms) | @@@@@@@@@@@@@
+---------------------------------------------------
+
+SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-1024-32]
+Runtime = .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3; GC = Concurrent Workstation
+Mean = 933.448 us, StdErr = 7.102 us (0.76%), N = 14, StdDev = 26.573 us
+Min = 897.649 us, Q1 = 915.240 us, Median = 932.848 us, Q3 = 952.558 us, Max = 990.305 us
+IQR = 37.317 us, LowerFence = 859.264 us, UpperFence = 1,008.534 us
+ConfidenceInterval = [903.472 us; 963.425 us] (CI 99.9%), Margin = 29.976 us (3.21% of Mean)
+Skewness = 0.46, Kurtosis = 2.2, MValue = 2
+-------------------- Histogram --------------------
+[883.178 us ;   909.923 us) | @@@
+[909.923 us ;   938.865 us) | @@@@@@
+[938.865 us ;   967.867 us) | @@@@
+[967.867 us ; 1,004.776 us) | @
+---------------------------------------------------
+
+SearchBenchmarks.Search: Job-LDGXYW(Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5) [Setting=ivf-2048-64]
+Runtime = .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3; GC = Concurrent Workstation
+Mean = 1.067 ms, StdErr = 0.006 ms (0.56%), N = 15, StdDev = 0.023 ms
+Min = 1.041 ms, Q1 = 1.048 ms, Median = 1.059 ms, Q3 = 1.082 ms, Max = 1.116 ms
+IQR = 0.034 ms, LowerFence = 0.996 ms, UpperFence = 1.134 ms
+ConfidenceInterval = [1.042 ms; 1.092 ms] (CI 99.9%), Margin = 0.025 ms (2.32% of Mean)
+Skewness = 0.55, Kurtosis = 2.01, MValue = 2
+-------------------- Histogram --------------------
+[1.037 ms ; 1.068 ms) | @@@@@@@@
+[1.068 ms ; 1.093 ms) | @@@@@
+[1.093 ms ; 1.119 ms) | @@
+---------------------------------------------------
+
+// * Summary *
+
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10248)
+Intel Core Ultra 5 225U 1.50GHz, 1 CPU, 14 logical and 12 physical cores
+.NET SDK 10.0.401
+  [Host]     : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+  Job-LDGXYW : .NET 10.0.12 (10.0.12, 10.0.1226.42308), X64 RyuJIT x86-64-v3
+
+Affinity=00000000000001  IterationCount=15  LaunchCount=1  
+WarmupCount=5  
+
+| Method | Setting          | Mean        | Error        | StdDev       | Median      | P95         | Allocated |
+|------- |----------------- |------------:|-------------:|-------------:|------------:|------------:|----------:|
+| Search | exact            | 44,613.0 us | 20,054.77 us | 18,759.24 us | 59,533.7 us | 60,093.8 us |     257 B |
+| Search | ids-only-2048-64 |  3,625.6 us |     29.59 us |     24.71 us |  3,627.5 us |  3,653.3 us |    1344 B |
+| Search | ivf-1024-32      |    933.4 us |     29.98 us |     26.57 us |    932.8 us |    972.1 us |     832 B |
+| Search | ivf-2048-64      |  1,067.0 us |     24.74 us |     23.15 us |  1,058.9 us |  1,103.2 us |    1344 B |
+
+// * Warnings *
+MultimodalDistribution
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> It seems that the distribution is bimodal (mValue = 3.33)
+
+// * Hints *
+Outliers
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 2 outliers were removed (3.73 ms, 3.82 ms)
+  SearchBenchmarks.Search: Affinity=00000000000001, IterationCount=15, LaunchCount=1, WarmupCount=5 -> 1 outlier  was  removed (1.05 ms)
+
+// * Legends *
+  Setting   : Value of the 'Setting' parameter
+  Mean      : Arithmetic mean of all measurements
+  Error     : Half of 99.9% confidence interval
+  StdDev    : Standard deviation of all measurements
+  Median    : Value separating the higher half of all measurements (50th percentile)
+  P95       : Percentile 95
+  Allocated : Allocated memory per single operation (managed only, inclusive, 1KB = 1024B)
+  1 us      : 1 Microsecond (0.000001 sec)
+
+// * Diagnostic Output - MemoryDiagnoser *
+
+
+// ***** BenchmarkRunner: End *****
+Run time: 00:04:10 (250.25 sec), executed benchmarks: 4
+
+Global total time: 00:04:22 (262.41 sec), executed benchmarks: 4
+// * Artifacts cleanup *
+Artifacts cleanup is finished
