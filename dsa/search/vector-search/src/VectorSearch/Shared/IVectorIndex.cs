@@ -1,8 +1,9 @@
 namespace VectorSearch;
 
 /// <summary>
-/// Anything that answers "the k nearest vectors to this query". Exact search and the IVF index both
-/// implement it, so the experiments can run any index against the exact one in the same way.
+/// Anything that answers "the k nearest vectors to this query". Exact search, the HNSW index and an IVF
+/// index at a fixed nprobe (IvfIndex.WithProbes) implement it, so the experiments can run any index against
+/// the exact one in the same way.
 /// </summary>
 public interface IVectorIndex
 {

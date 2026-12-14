@@ -84,8 +84,8 @@ public sealed class HnswGraph
     }
 
     /// <summary>
-    /// Replaces node <paramref name="id"/>'s links on <paramref name="layer"/>. Links are one way: setting
-    /// a -> b does not set b -> a. Every link must be another node on that layer, with no repeats, and no
+    /// Replaces node <paramref name="id"/>'s links on <paramref name="layer"/>. Links are one way: a link from
+    /// a to b does not add one from b to a. Every link must be another node on that layer, with no repeats, and no
     /// more than the layer allows.
     /// </summary>
     public void SetNeighbors(int id, int layer, ReadOnlySpan<int> links)

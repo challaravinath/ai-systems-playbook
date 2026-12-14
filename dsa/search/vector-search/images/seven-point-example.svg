@@ -36,7 +36,7 @@
   <text x="276" y="236" fill="#15803d" font-weight="600">query (5.5, 5.5)</text>
   <!-- legend -->
   <g font-size="12" fill="#334155">
-    <text x="480" y="250">✕ centroid</text>
+    <text x="480" y="250">x centroid</text>
     <text x="480" y="272"><tspan fill="#b45309">solid</tspan>: nearest list (16.1)</text>
     <text x="480" y="294"><tspan fill="#1d4ed8">dashed</tspan>: other list (24.5)</text>
     <text x="480" y="316"><tspan fill="#dc2626">red</tspan>: true nearest, G (4.5)</text>

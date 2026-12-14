@@ -9,11 +9,11 @@ namespace VectorSearch.Benchmarks;
 
 /// <summary>
 /// A second, independent timing of a few key settings with BenchmarkDotNet, to cross-check the experiment
-/// program's Stopwatch numbers (decision P4-4). SIFT1M, squared L2, k = 10. One operation = searching the
+/// program's Stopwatch numbers. SIFT1M, squared L2, k = 10. One operation = searching the
 /// same 20 queries one after another; BenchmarkDotNet divides by 20, so the numbers are per question.
 ///
 /// Settings (from the full sweep): exact search; IVF nlist 1024 nprobe 32 (recall 0.978);
-/// IVF nlist 2048 nprobe 64 (recall 0.987); the ids-only layout at nlist 2048 nprobe 64 (the 6B comparison);
+/// IVF nlist 2048 nprobe 64 (recall 0.987); the ids-only layout at nlist 2048 nprobe 64 (to compare the two storage layouts);
 /// and HNSW M 16, efConstruction 100 at efSearch 64 and 128 (recall 0.952 and 0.982, the settings the
 /// IVF vs HNSW comparison picked on SIFT1M). Each HNSW setting builds its graph in setup, about 4 minutes.
 /// The data folder comes from the SIFT_DIR environment variable. The run is pinned to one fastest-class core.

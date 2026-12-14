@@ -1,7 +1,7 @@
 using static VectorSearch.Tests.SevenPointExample;
 namespace VectorSearch.Tests.Hnsw;
 
-// Recall bounds below sit under what this code measured on 2026-12-09 (3 seeds each, recorded in the PR doc),
+// Recall bounds below sit under what this code measured on 2026-12-09 (3 seeds each),
 // with room for small changes. They catch a broken index, not a 1% drift.
 public class HnswIndexTests
 {
@@ -73,8 +73,8 @@ public class HnswIndexTests
         // The paper: without the heuristic, HNSW "fails to achieve a high recall for clustered data because
         // the search stucks at the clusters boundaries". With M nearest only, links stay inside a cluster.
         // Measured, seeds 1-5: layer 0 reachable 709 / 1,746 / 1,586 / 1,787 / 96 of 2,000; recall@10 at
-        // ef 64 0.909 / 0.842 / 0.906 / 0.721 / 0.891 (uniform data: 0.99). PR 4's heuristic is meant to fix
-        // this; this test pins the problem.
+        // ef 64 0.909 / 0.842 / 0.906 / 0.721 / 0.891 (uniform data: 0.99). The heuristic (the default) fixes
+        // this, see NeighborSelectionTests.The_heuristic_fixes_clustered_data; this test pins the problem.
         var (data, queries) = TestData.Clustered(2000, 200, 16, clusters: 20, spread: 0.5, seed);
         var index = HnswIndex.Build(data, Metric.SquaredL2, m: 8, efConstruction: 100, seed, NeighborSelection.Simple);
         Assert.True(TestData.ReachableOnLayer0(index.Graph) < data.Count);

@@ -4,12 +4,12 @@ namespace VectorSearch;
 /// SEARCH-LAYER from the paper (Malkov and Yashunin, arXiv 1603.09320, Alg. 2): a best-first search on one
 /// layer of the graph that keeps the ef nearest nodes found so far.
 ///
-///   v ← ep  // set of visited elements
-///   C ← ep  // set of candidates
-///   W ← ep  // dynamic list of found nearest neighbors
-///   while │C│ > 0: take the nearest c from C; if c is farther than the farthest in W, stop;
+///   v = ep  // set of visited elements
+///   C = ep  // set of candidates
+///   W = ep  // dynamic list of found nearest neighbors
+///   while |C| > 0: take the nearest c from C; if c is farther than the farthest in W, stop;
 ///     else for each neighbour e of c not yet visited: mark it; if e is nearer than the farthest in W
-///     or │W│ &lt; ef, add e to C and W, and if │W│ &gt; ef drop the farthest from W.
+///     or |W| &lt; ef, add e to C and W, and if |W| &gt; ef drop the farthest from W.
 ///
 /// C is a min-heap and W a max-heap: "the list is emulated via two priority queues". The stop rule is what
 /// keeps the search short: once the nearest unexplored candidate is farther than the worst result kept,

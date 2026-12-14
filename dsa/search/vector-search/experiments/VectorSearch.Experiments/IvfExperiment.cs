@@ -4,7 +4,7 @@ using System.Text;
 namespace VectorSearch.Experiments;
 
 /// <summary>
-/// IVF on a dataset: recall@10 and time vs nprobe (Part A, decisions P4-1..P4-6 in the topic doc).
+/// IVF on a dataset: recall@10 and time vs nprobe (Part A).
 ///
 /// Parts, each in a fresh process (see <see cref="ChildRunner"/>):
 ///   recall      recall@10 and share scanned for every nlist and nprobe (counting only, run in parallel)
@@ -101,7 +101,7 @@ public static class IvfExperiment
             var sizes = Enumerable.Range(0, nlist).Select(index.ListSize).ToArray();
             double mean = sizes.Average(), sd = Math.Sqrt(sizes.Average(x => (x - mean) * (x - mean)));
             File.WriteAllText(Path.Combine(s.PartsDir, $"meta-{nlist}.txt"),
-                $"k-means: {km.Rounds} rounds, converged {km.Converged}, empty-cluster reseeds {km.EmptyReseeds}, cost {km.Costs[0]:E3} -> {km.Costs[^1]:E3}, {trainS:F1} s. Build: {buildS:F1} s. List sizes: min {sizes.Min():N0}, max {sizes.Max():N0}, mean {mean:N0}, standard deviation {sd:N0}.");
+                $"k-means: {km.Rounds} rounds, converged {km.Converged}, empty-cluster reseeds {km.EmptyReseeds}, cost {km.Costs[0]:E3} in round 1, {km.Costs[^1]:E3} in the last round, {trainS:F1} s. Build: {buildS:F1} s. List sizes: min {sizes.Min():N0}, max {sizes.Max():N0}, mean {mean:N0}, standard deviation {sd:N0}.");
 
             var rows = new StringBuilder("nlist,nprobe,recall_at_10,scanned_pct\n");
             for (int nprobe = 1; nprobe <= nlist; nprobe *= 2)
@@ -176,8 +176,9 @@ public static class IvfExperiment
 
     /// <summary>
     /// Stops the run when A costs more than <see cref="MaxCostVsExact"/> times exact search per distance. On
-    /// 2026-12-10 a harness change left A in unoptimized code at about 6x, and hours of sweeps ran before the
-    /// report-time same-work check could say so; this check says it at the first nprobe.
+    /// 2026-12-10 a harness refactor left A's scan loop several times slower per distance than exact search
+    /// (dynamic PGO compiled it badly, see ChildRunner), and hours of sweeps ran before the report-time
+    /// same-work check could say so; this check says it at the first nprobe.
     /// </summary>
     internal static void RequireNearExactCost(double ratio, string where)
     {

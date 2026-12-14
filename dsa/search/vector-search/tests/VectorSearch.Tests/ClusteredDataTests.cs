@@ -70,7 +70,8 @@ public class ClusteredDataTests
             Assert.Equal(ClusteredData.LearnCount, Texmex.Shape(F("learn.fvecs")).Rows);
             Assert.Equal((1000, ClusteredData.TruthWidth), (queries.Count, truth.Width));
 
-            // The answer key on disk is exact search over the vectors on disk.
+            // The answer key on disk is exact search over the vectors on disk. A round trip: the key is recomputed
+            // with the same AnswerKey.Compute that wrote it, so this checks the files, not the answer key itself.
             var again = AnswerKey.Compute(baseSet, queries, ClusteredData.TruthWidth);
             for (int q = 0; q < queries.Count; q++) Assert.Equal(again[q].ToArray(), truth[q].ToArray());
 
