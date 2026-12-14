@@ -61,7 +61,11 @@ internal static class TestData
         return new VectorSet(a, d);
     }
 
-    /// <summary>Id-based recall@k against exact search, and the average distances per query.</summary>
+    /// <summary>
+    /// Id-based recall@k against exact search, and the average distances per query. Every result list is also
+    /// checked on its own: no NaN, each score is exactly the distance to that id, ids are distinct, and the list
+    /// is nearest first with the lower id first on a tie (checked here, not with the comparator under test).
+    /// </summary>
     public static (double Recall, double Distances) Measure(HnswIndex index, VectorSet data, VectorSet queries, int k, int ef)
     {
         var exact = new ExactSearch(data, index.Metric);
@@ -71,9 +75,29 @@ internal static class TestData
             var truth = exact.Search(queries[i], k).Select(x => x.Id).ToHashSet();
             var found = index.Search(queries[i], k, ef, out int count);
             distances += count;
+            CheckList(found, data, queries[i], index.Metric);
             hits += found.Count(x => truth.Contains(x.Id));
         }
         return ((double)hits / (queries.Count * k), (double)distances / queries.Count);
+    }
+
+    /// <summary>Fails unless the list is a valid answer: real scores, distinct ids, nearest first, lower id on a tie.</summary>
+    public static void CheckList(Neighbor[] found, VectorSet data, ReadOnlySpan<float> query, Metric metric)
+    {
+        var ids = new HashSet<int>();
+        for (int j = 0; j < found.Length; j++)
+        {
+            var (id, score) = found[j];
+            Assert.False(float.IsNaN(score), $"NaN score at {j}");
+            Assert.Equal(Distance.Score(metric, query, data[id]), score);
+            Assert.True(ids.Add(id), $"id {id} twice");
+            if (j > 0)
+            {
+                var (prevId, prevScore) = found[j - 1];
+                Assert.True(prevScore < score || (prevScore == score && prevId < id),
+                    $"out of order at {j}: ({prevId}, {prevScore}) before ({id}, {score})");
+            }
+        }
     }
 
     /// <summary>How many nodes can be reached from the entry point using layer-0 links only.</summary>

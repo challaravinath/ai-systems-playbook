@@ -152,12 +152,14 @@ public class ExactSearchTests
 
     delegate float ScoreFn(ReadOnlySpan<float> a, ReadOnlySpan<float> b);
 
-    /// <summary>Score every vector, sort all of them, take the first k. O(n log n), obviously right.</summary>
+    /// <summary>
+    /// Score every vector, sort all of them, take the first k. O(n log n), obviously right. It sorts with its own
+    /// order (score, then id), not the comparator the search uses, so a wrong tie rule there can't hide here.
+    /// </summary>
     static Neighbor[] Oracle(VectorSet set, float[] query, int k, ScoreFn score)
     {
         var all = new Neighbor[set.Count];
         for (int id = 0; id < set.Count; id++) all[id] = new Neighbor(id, score(query, set[id]));
-        Array.Sort(all, ExactSearch.NearestFirst);
-        return all[..Math.Min(k, all.Length)];
+        return all.OrderBy(x => x.Score).ThenBy(x => x.Id).Take(k).ToArray();
     }
 }
