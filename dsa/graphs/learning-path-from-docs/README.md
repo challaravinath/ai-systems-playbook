@@ -6,6 +6,8 @@
 **Code:** `src/LearningPath/`. **Tests:** 65, run with `dotnet test`. **Benchmark:** `benchmarks/`
 **Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 6 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
+Built to understand how this works.
+
 ---
 
 ## 0. The problem
@@ -241,6 +243,12 @@ The `V log V` is the priority queue that picks the smallest ready group. Without
 **"The group is too big to read together."** A cycle of twenty docs isn't a useful reading step. The group is still correct; what helps is reporting it, so someone can break the circular references in the docs themselves.
 
 **"The context window can't fit every doc."** Take groups in order until the budget runs out. Never cut a group in half: if you include one doc of a cycle, include the rest of it. Choosing *which* docs to include under a budget is a separate problem (a knapsack), and it's coming later in this repo.
+
+### What production would still need
+
+- **Finding the links.** The input is doc ids with their prerequisites already listed. Reading real docs, pulling the links out and matching names to docs is the harder half, and it isn't here.
+- **Saving the result.** Every run starts from scratch and nothing is kept between runs.
+- **Bad links.** One missing prerequisite rejects the whole pile. With many authors you may want to report it and carry on with the rest.
 
 ---
 

@@ -1,11 +1,11 @@
 # Dynamic Batcher
 ### Send a batch at N requests or when the oldest has waited T, whichever comes first
 
-**Tracks:** Concurrency (bounded queue, one reader loop, timers, a completion slot per caller), hashing (a frozen dictionary of model -> batcher)
+**Tracks:** Concurrency (bounded queue, one reader loop, timers, a completion slot per caller), hashing (a frozen dictionary from model name to batcher)
 **Code:** `src/DynamicBatching/`. **Tests:** 61, run with `dotnet test`. **Experiments:** `experiments/`
 **Book:** a guided version, with worked examples, the design decisions and when a wait pays, is Chapter 7 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-This is learning code, not production code. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
+Built to understand how this works. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
 
 ---
 
@@ -93,6 +93,13 @@ It's never early now, but it's still late, by up to about a tick. On this machin
 - **Doesn't show:** a real GPU, real embedding traffic, or a GPU shared between models.
 - **Doesn't show:** any OS other than Windows. Other machines have other tick lengths.
 - **Not covered:** batching by tokens (like TEI), priorities, or deadlines per request.
+
+## What production would still need
+
+- **Restarts.** Queued requests live only in memory. A crash or a deploy drops them, and their callers never get an answer.
+- **More than one server.** Each process batches on its own. Spreading requests across servers so each one still fills its batches is a separate job.
+- **Overload.** A full queue turns a request away at once with `QueueFullException`. A real service would also tell the caller when to try again.
+- **Visibility.** Nothing reports queue depth, batch sizes or how long requests waited. Those are the numbers you'd tune N and T with.
 
 ## Run it
 

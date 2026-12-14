@@ -5,7 +5,7 @@
 **Code:** `src/TokenSampling/TopK.cs`, `src/TokenSampling/Sampler.cs`. **Tests:** 67, run with `dotnet test`
 **Book:** a guided version, with worked examples, the design decisions and things to try yourself, is Chapter 5 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
-This one is short on purpose: the problem, what I built, what I measured, and what I assumed.
+Built to understand how this works. It's short on purpose: the problem, what I built, what I measured, and what I assumed.
 
 ---
 
@@ -108,6 +108,12 @@ This is the paper's argument [1], seen on made-up rows: k = 50 is more than enou
 - **Shows:** a fixed k and a fixed p behave very differently as the distribution changes shape, and temperature moves the nucleus size a lot.
 - **Doesn't show:** real model distributions. Real ones may be much more peaked than my "flat" rows. It also doesn't show GPU performance, or anything about output quality.
 - **Not covered:** min-p, repetition penalties, beam search, and the GPU kernels engines actually use.
+
+## What production would still need
+
+- **Where it runs.** This runs on the CPU in doubles, one row after another. In a serving engine the logits are already on the GPU, and sampling a whole batch there is a different piece of code.
+- **Bad input.** A row with NaN or `+infinity` throws, and `SampleBatch` fails for every row in the call. A server has to decide what that one request gets back and let the rest of the batch go on.
+- **Repeatable draws.** The caller passes one `Random` for the whole batch, so a request's draw depends on what else was in its batch. Replaying one request exactly needs a seed per request, kept with the request.
 
 ## Run it
 
