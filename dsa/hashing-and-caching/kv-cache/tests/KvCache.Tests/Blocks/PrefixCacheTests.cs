@@ -279,44 +279,26 @@ public class PrefixCacheTests
     {
         var cache = Lru(capacity);
         var reference = new ReferenceCache(capacity, blockSize: 4);
-        var rng = new Random(seed);
-        var sessions = Enumerable.Range(0, 5).Select(s => new List<ulong> { (ulong)(1000 * (s + 1)) }).ToList();
-        var live = new List<long>();
-        long next = 0;
         int admitted = 0;
 
-        for (int step = 0; step < 4_000; step++)
+        foreach (var step in RandomSessions.Steps(seed, 4_000))
         {
-            if (live.Count > 0 && (live.Count >= 3 || rng.Next(2) == 0))
+            if (step.Release is { } done)
             {
-                long done = live[rng.Next(live.Count)];
                 cache.Release(done);
                 reference.Release(done);
-                live.Remove(done);
                 continue;
             }
 
-            var session = sessions[rng.Next(sessions.Count)];
-            if (rng.Next(4) == 0)
-                session.Add(session[^1] + 1);
-            if (rng.Next(10) == 0)
-                session.RemoveRange(1, session.Count - 1);
-            var keys = session.ToList();
-            if (rng.Next(5) == 0)
-                keys[rng.Next(keys.Count)] += 500;
-            if (rng.Next(20) == 0)
-                keys.Insert(rng.Next(keys.Count + 1), keys[rng.Next(keys.Count)]);
-            int privateTokens = rng.Next(0, 9);
-
-            long request = next++;
-            var got = cache.TryAdmit(request, keys, privateTokens);
-            var expected = reference.TryAdmit(request, keys, privateTokens);
+            var keys = step.Keys;
+            var got = cache.TryAdmit(step.Request, keys, step.PrivateTokens);
+            var expected = reference.TryAdmit(step.Request, keys, step.PrivateTokens);
 
             Assert.Equal(expected is null, got is null);
             if (got is { } g && expected is { } e)
             {
                 Assert.Equal((e.Hits, e.Misses, e.Private), (g.HitBlocks, g.MissBlocks, g.PrivateBlocks));
-                live.Add(request);
+                step.Admitted();
                 admitted++;
             }
 
