@@ -100,18 +100,8 @@ public static class HeadToHead
     }
 
     /// <summary>Recall@10 and distances per query over all queries, in parallel (counting only, not timed).</summary>
-    static (double Recall, double Work) RecallAndWork(Dataset data, Func<int, (Neighbor[] Found, int Work)> search)
-    {
-        long work = 0;
-        var perQuery = new double[data.Queries.Count];
-        Parallel.For(0, data.Queries.Count, q =>
-        {
-            var (found, w) = search(q);
-            Interlocked.Add(ref work, w);
-            perQuery[q] = Recall.AtK(found, data.Truth[q], K);
-        });
-        return (perQuery.Average(), (double)work / data.Queries.Count);
-    }
+    static (double Recall, double Work) RecallAndWork(Dataset data, Func<int, (Neighbor[] Found, int Work)> search) =>
+        Recall.MeanOverQueries(data, K, search);
 
     static string Row(string index, string setting, double recall, double work, LatencySummary[] runs, double buildS, double heapMb) =>
         $"{index},{setting.Replace(",", ";")},{recall:F4},{work:F1},{Timing.Median(runs, x => x.Mean):F4},{Timing.Median(runs, x => x.P50):F4}," +

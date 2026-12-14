@@ -19,4 +19,22 @@ public static class Recall
             if (wanted.Contains(found[i].Id)) hits++;
         return hits / (double)k;
     }
+
+    /// <summary>
+    /// Mean recall@k over every query of <paramref name="data"/>, and the mean work per query that
+    /// <paramref name="search"/> reports, in parallel (counting only, not timed). Shared by the HNSW sweep and
+    /// the IVF vs HNSW comparison, so both count the same way.
+    /// </summary>
+    public static (double Recall, double Work) MeanOverQueries(Dataset data, int k, Func<int, (Neighbor[] Found, int Work)> search)
+    {
+        long work = 0;
+        var perQuery = new double[data.Queries.Count];
+        Parallel.For(0, data.Queries.Count, q =>
+        {
+            var (found, w) = search(q);
+            Interlocked.Add(ref work, w);
+            perQuery[q] = AtK(found, data.Truth[q], k);
+        });
+        return (perQuery.Average(), (double)work / data.Queries.Count);
+    }
 }

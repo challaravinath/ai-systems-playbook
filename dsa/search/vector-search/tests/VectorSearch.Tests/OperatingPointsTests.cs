@@ -33,6 +33,16 @@ public class OperatingPointsTests
     }
 
     [Fact]
+    public void Exactly_the_target_counts_and_time_beats_work()
+    {
+        OperatingPoint P(string name, double recall, double work, double ms) => new("X", name, recall, work, ms);
+        // a is exactly at the target and fastest; b does less work but is slower; c misses the target.
+        Assert.Equal("a", OperatingPoints.Fastest([P("b", 0.97, 100, 0.9), P("a", 0.95, 500, 0.5), P("c", 0.949, 50, 0.1)], 0.95)!.Setting);
+        // Equal time: less work wins.
+        Assert.Equal("e", OperatingPoints.Fastest([P("d", 0.96, 300, 0.5), P("e", 0.96, 200, 0.5)], 0.95)!.Setting);
+    }
+
+    [Fact]
     public void IVF_rows_with_untrusted_times_are_never_picked()
     {
         var ivf = OperatingPoints.ReadIvf(IvfCsv, baseCount: 1_000_000);

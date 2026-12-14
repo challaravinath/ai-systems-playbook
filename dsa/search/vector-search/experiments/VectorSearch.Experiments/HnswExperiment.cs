@@ -87,16 +87,6 @@ public static class HnswExperiment
     }
 
     /// <summary>Recall@10 and distances per query over all queries, in parallel (counting only, not timed).</summary>
-    static (double Recall, double Distances) RecallAndWork(HnswIndex index, Dataset data, int ef)
-    {
-        long distSum = 0;
-        var perQuery = new double[data.Queries.Count];
-        Parallel.For(0, data.Queries.Count, q =>
-        {
-            var found = index.Search(data.Queries[q], K, ef, out int d);
-            Interlocked.Add(ref distSum, d);
-            perQuery[q] = Recall.AtK(found, data.Truth[q], K);
-        });
-        return (perQuery.Average(), (double)distSum / data.Queries.Count);
-    }
+    static (double Recall, double Distances) RecallAndWork(HnswIndex index, Dataset data, int ef) =>
+        Recall.MeanOverQueries(data, K, q => (index.Search(data.Queries[q], K, ef, out int d), d));
 }
