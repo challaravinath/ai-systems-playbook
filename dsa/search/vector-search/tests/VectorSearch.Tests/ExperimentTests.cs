@@ -107,6 +107,17 @@ public class ExperimentTests
     }
 
     [Fact]
+    public void MeanOverQueriesAveragesRecallAndWorkPerQuery()
+    {
+        // Three queries, k = 2. Recall 1, 1/2 and 0 (nothing found): mean 1/2. Work 10, 20, 30: mean 20.
+        var data = new Dataset(null, new VectorSet([0f], 1), new VectorSet([0f, 0f, 0f], 1), new IdRows([1, 2, 3, 4, 5, 6], 2));
+        Neighbor[][] answers = [[new(1, 0), new(2, 1)], [new(3, 0), new(9, 1)], []];
+        var (recall, work) = Recall.MeanOverQueries(data, 2, q => (answers[q], 10 * (q + 1)));
+        Assert.Equal(0.5, recall, 12);
+        Assert.Equal(20.0, work, 12);
+    }
+
+    [Fact]
     public void IdsOnlyIvfReturnsExactlyWhatTheRealIndexReturns()
     {
         var rng = new Random(1);

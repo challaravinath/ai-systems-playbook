@@ -146,7 +146,7 @@ public class KMeansTests
         var data = new VectorSet([1, 1, 1, 1, 1, 1, 5, 5, 5, 5, 5, 5], 2);
         var km = KMeans.Train(data, 4, seed: 2, maxRounds: 20);
         Assert.Equal(0.0, km.Costs[^1]);
-        Assert.True(km.Rounds <= 20);
+        Assert.True(km.Converged, $"stopped by the round limit after {km.Rounds} rounds");   // it stops by itself
     }
 
     [Fact]
