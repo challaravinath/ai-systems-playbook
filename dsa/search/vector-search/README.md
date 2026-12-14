@@ -81,7 +81,7 @@ Scanning 3.5% of the data finds 97.8% of the true neighbours. Time follows the s
 
 **2. Time.** At nprobe 32 a query takes 0.92 ms. Exact search takes 21.8 ms. Both come from the experiment program (1,000 queries, one fast core). BenchmarkDotNet, timing the first 20 queries in its own process, reads 0.96 ms for the same IVF setting.
 
-For exact search BenchmarkDotNet reads 39.8 ms, and that is not noise. In its process, dynamic PGO recompiles exact search's loop into slower code. In one run it ran at 22.3 ms for 6 measurements, then switched to 59.5 ms and stayed there. With PGO off it reads 23.7 ms. The answers are the same either way. I didn't find which JIT decision causes it. So treat 21.8 ms as what this code does when the JIT compiles it well.
+For exact search BenchmarkDotNet reads 39.8 ms, and that is not noise. In its process, dynamic PGO recompiles exact search's loop into slower code. In one run it ran at 22.3 ms for 6 measurements, then switched to 59.5 ms and stayed there ([log](benchmarks/VectorSearch.Benchmarks/results/benchmark-2026-12-11-exact-switch.log)). With PGO off it reads 23.7 ms. The answers are the same either way. I didn't find which JIT decision causes it. So treat 21.8 ms as what this code does when the JIT compiles it well.
 
 **3. Memory layout.** Storing each list as ids that point back into the data gives the same results, but 5.4 to 6.1 times slower (nprobe 8 and up, nlist 256 to 1024). BenchmarkDotNet at nlist 2048, nprobe 64 reads 3.1 times. The size depends on the setting. The direction doesn't.
 
@@ -134,7 +134,7 @@ HNSW finds this set much harder than SIFT. At the same build settings (M = 16, e
 
 The best setting I tried (M = 32, efConstruction = 200, efSearch 512) reached 0.982. IVF on the same set reaches 0.987 at nlist 1024 by scanning 16.4% of the data.
 
-The data explains it, and I measured that from exact distances alone, with no index involved. For 1,000 queries I took two numbers, using medians:
+The data explains it, and I measured that from exact distances alone, with no index involved. For 1,000 queries I took two numbers, using medians ([SIFT1M](experiments/VectorSearch.Experiments/results/difficulty.md), [clustered](experiments/VectorSearch.Experiments/results/difficulty-clustered.md)):
 
 | | SIFT1M | clustered |
 |---|---|---|
@@ -150,7 +150,7 @@ In time, HNSW at M = 32, efConstruction = 200, efSearch 512 took 2.57 ms per que
 
 ## IVF and HNSW at the same recall
 
-For each recall target, I took the fastest setting from each index's own sweep that reaches it, rebuilt both indexes in one fresh process and timed them side by side. IVF memory includes its own copy of the vectors in list order. HNSW memory is the graph only, as it reads the shared vectors.
+For each recall target, I took the fastest setting from each index's own sweep that reaches it, rebuilt both indexes in one fresh process and timed them side by side. IVF memory includes its own copy of the vectors in list order. HNSW memory is the graph plus one search thread's visited array (3.8 MB), as it reads the shared vectors.
 
 **SIFT1M**
 
@@ -170,19 +170,19 @@ For each recall target, I took the fastest setting from each index's own sweep t
 | 0.98 | IVF | nlist 256, nprobe 64 | 0.990 | 327,433 | 7.94 | 9.20 | 11 s | 492 MB |
 | 0.98 | HNSW | M 32, efC 200, ef 512 | 0.982 | 13,952 | 2.60 | 4.03 | 1,097 s | 268 MB |
 
-At the same recall HNSW answered 3 to 5 times faster on both sets, and computed 20 to 34 times fewer distances. Each of its distances costs about 9 times more than one in a straight scan, which is why the time gap is so much smaller than the work gap. IVF built 10 to 100 times faster. On the clustered set HNSW needed a bigger graph (M = 32) and an 18-minute build to get there. BenchmarkDotNet, as a second check in its own process, reads 0.19 and 0.34 ms for the two SIFT1M HNSW settings and 0.96 ms for IVF at nlist 1024, nprobe 32, close to this program's 0.19, 0.39 and 0.92.
+At the same recall HNSW answered 3 to 5 times faster on both sets, and computed 20 to 34 times fewer distances. Each of its distances costs about 8 to 9 times more than one in a straight scan, which is why the time gap is so much smaller than the work gap. IVF built 10 to 100 times faster. On the clustered set HNSW needed a bigger graph (M = 32) and an 18-minute build to get there. BenchmarkDotNet, as a second check in its own process, reads 0.19 and 0.34 ms for the two SIFT1M HNSW settings and 0.96 ms for IVF at nlist 1024, nprobe 32, close to this program's 0.19, 0.39 and 0.92.
 
 ## When the numbers were wrong
 
 Part A's first IVF timings were 8 to 9 times too slow. I worked around it by timing each part in its own process, and wrote down that the cause was not found.
 
-On 10 December it came back after a refactor of the harness that touched no search code. IVF scanning every list took 182 ms on SIFT1M, while exact search did the same work in about 24 ms. A bisect found the commit, and the JIT showed the rest. With .NET's dynamic PGO on, which is the default, the JIT inlined the whole distance function into IVF's scan loop, including the code that only builds error messages. The SIMD loop also kept two range checks for every 8 floats. Moving the throws out of line took IVF's cost per distance from 8.4 times exact search to 2.5 times. Loading with `Vector.LoadUnsafe` after one length check took it to 1.05. The distances are bit for bit the same as before. Only the time changed.
+On 10 December it came back after a refactor of the harness that touched no search code. IVF scanning every list took 182 ms on SIFT1M, while exact search did the same work in about 24 ms. A bisect found the commit, and the JIT showed the rest. With .NET's dynamic PGO on, which is the default, the JIT inlined the whole distance function into IVF's scan loop, including the code that only builds error messages. The SIMD loop also kept two range checks for every 8 floats. Moving the throws out of line took IVF's cost per distance from 8.4 times exact search to 2.5 times. Loading with `Vector.LoadUnsafe` after one length check took it to 1.05. These runs aren't in the results files. The remarks in `ChildRunner.cs` keep the 182 and 24 ms, and the remarks in `Distance.cs` keep the cost steps. The distances are bit for bit the same as before. Only the time changed.
 
-The same day a second case showed up. On the clustered set, IVF at nlist 2048 failed the check that a full scan must cost about the same as exact search (25% over, limit 20%). Timing five full scans side by side in one process split the gap. About 12% came from jumping between 2,048 small lists in memory, and about 10% from looking up each vector's id and slicing its row. It also showed something worse. In that process, dynamic PGO had compiled the index's own scan to 1.95 times exact search, while an identical copy with the metric fixed ran at 1.30. The loop read the metric on every vector, which left the JIT a choice it made badly. With one loop per metric it ran at 1.20 to 1.25 with PGO on and 1.19 with PGO off. HNSW has the same pattern, but in my check (200,000 SIFT vectors, PGO on and off) PGO made it faster, not slower, so I left it.
+The same day a second case showed up. On the clustered set, IVF at nlist 2048 failed the check that a full scan must cost about the same as exact search (25% over, limit 20%). Timing five full scans side by side in one process split the gap. About 12% came from jumping between 2,048 small lists in memory, and about 10% from looking up each vector's id and slicing its row. It also showed something worse. In that process, dynamic PGO had compiled the index's own scan to 1.95 times exact search, while an identical copy with the metric fixed ran at 1.30. The loop read the metric on every vector, which left the JIT a choice it made badly. With one loop per metric it ran at 1.20 to 1.25 with PGO on and 1.19 with PGO off. These timings are kept in the remarks in `ScanOrderCheck.cs`, not in a results file. HNSW has the same pattern. A quick check on 200,000 SIFT vectors, PGO on and off, found it faster with PGO, so I left it. That check isn't in the results files.
 
 The memory part of the gap is real and stays. In the final run a full scan at nlist 2048 cost 27% more than exact search on SIFT1M, and 22% and 26% more at nlist 1024 and 2048 on the clustered set. Those settings fail the check, so the results files leave out their times and keep their recall. Smaller lists cost more per vector to scan.
 
-Three things stay in the code because of this. Every index is timed through one method that warms it up until two batches agree. The IVF run compares its cost per distance with exact search after every setting and stops past 1.6 times, so a wrong harness costs seconds, not hours. And every result in this page comes from one run of the final code, on the same laptop.
+Three things stay in the code because of this. Every index is timed through one method that warms it up until two batches agree. The IVF run compares its cost per distance with exact search after every setting and stops past 1.6 times, so a wrong harness costs seconds, not hours. And every table of IVF and HNSW results in this page comes from one set of runs on the same laptop.
 
 ## What this shows and what it doesn't
 
@@ -206,7 +206,7 @@ cd dsa/search/vector-search
 dotnet test
 ```
 
-The experiments need SIFT1M, which isn't in this repo. Download `sift.tar.gz` from the TEXMEX page [7] and unpack it.
+The experiments need SIFT1M, which isn't in this repo. Download `sift.tar.gz` from the TEXMEX page [7] and unpack it. Results are written to `results` next to the built program (`experiments/VectorSearch.Experiments/bin/Release/net10.0/results`); add `--out <folder>` to write them somewhere else. The committed ones are in `experiments/VectorSearch.Experiments/results`.
 
 ```bash
 # IVF sweep on SIFT1M
@@ -230,7 +230,7 @@ dotnet run -c Release --project experiments/VectorSearch.Experiments -- <data fo
 
 On my laptop the sweeps took 103 minutes (IVF, SIFT1M), 44 (HNSW, SIFT1M), 116 (IVF, clustered) and 65 (HNSW, clustered). The comparison took 10 and 40.
 
-The BenchmarkDotNet cross-check: set `SIFT_DIR` to the SIFT folder, then `dotnet run -c Release --project benchmarks/VectorSearch.Benchmarks -- --filter *`.
+The BenchmarkDotNet cross-check: `SIFT_DIR=<sift folder> dotnet run -c Release --project benchmarks/VectorSearch.Benchmarks -- --filter '*'`. Quote the `*`, or bash expands it to file names.
 
 Requires .NET 10 SDK.
 

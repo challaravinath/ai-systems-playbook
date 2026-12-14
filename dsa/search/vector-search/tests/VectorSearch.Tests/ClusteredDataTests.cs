@@ -2,9 +2,20 @@ using VectorSearch.Experiments;
 
 namespace VectorSearch.Tests;
 
-/// <summary>The generated dataset, on small draws. Only <see cref="Generated_files_read_back_like_SIFT"/> writes files.</summary>
+/// <summary>The generated dataset, on small draws. Only <see cref="Generated_files_read_back_like_SIFT"/> writes files (and the difficulty report on them).</summary>
 public class ClusteredDataTests
 {
+    [Fact]
+    public void The_difficulty_report_holds_the_three_medians()
+    {
+        var md = DataDifficulty.Report("Tiny", "Run line.", "Data line.", 200, 2.6851, 2.3249, 22.649);
+        Assert.StartsWith("# How hard Tiny is for nearest-neighbour search", md);
+        Assert.Contains("on the first 200 queries", md);
+        Assert.Contains("| Relative contrast at 1 (mean distance to 1,000 random base vectors / distance to the nearest) | 2.69 |", md);
+        Assert.Contains("| Relative contrast at 10 (the same, over the distance to the 10th nearest) | 2.32 |", md);
+        Assert.Contains("| Local intrinsic dimension (maximum-likelihood estimate over the 100 nearest) | 22.6 |", md);
+    }
+
     [Fact]
     public void The_same_seed_draws_the_same_data()
     {
@@ -78,6 +89,17 @@ public class ClusteredDataTests
             var about = File.ReadAllLines(F("about.txt"));
             Assert.StartsWith("Clustered (generated, seed 1)", about[0]);
             Assert.Contains("spread 1.5", about[1]);
+
+            // --part difficulty on the same files writes its report, and its medians keep the order they must:
+            // per query the nearest is no farther than the 10th, so contrast at 1 >= contrast at 10.
+            var difficulty = ExperimentSettings.Parse([folder, "--data", "clustered", "--part", "difficulty", "--out", Path.Combine(folder, "out")])!;
+            Assert.Equal(0, DataDifficulty.Run(difficulty));
+            var report = File.ReadAllLines(Path.Combine(folder, "out", "difficulty-clustered.md"));
+            Assert.StartsWith("# How hard Clustered (generated, seed 1) is", report[0]);
+            double Median(string start) => double.Parse(report.Single(l => l.StartsWith(start)).Split('|')[^2], System.Globalization.CultureInfo.InvariantCulture);
+            double rc1 = Median("| Relative contrast at 1 "), rc10 = Median("| Relative contrast at 10 "), lid = Median("| Local intrinsic dimension");
+            Assert.True(rc1 >= rc10 && rc10 > 1, $"{rc1} {rc10}");
+            Assert.True(lid > 0, $"{lid}");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
     }
