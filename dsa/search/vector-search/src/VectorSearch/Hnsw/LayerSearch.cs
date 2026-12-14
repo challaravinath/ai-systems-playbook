@@ -89,7 +89,7 @@ public sealed class LayerSearch
             {
                 if (visitedIn[e] == searchNumber) continue;
                 visitedIn[e] = searchNumber;
-                var next = new Neighbor(e, Distance.Score(metric, query, vectors[e]));
+                var next = new Neighbor(e, ExactSearch.CheckedScore(metric, query, vectors[e], e));
                 distances++;
                 if (found.Count < ef || KBest.Nearer(next, found.Peek()))
                 {

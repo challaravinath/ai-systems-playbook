@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using VectorSearch.Experiments;
 
 namespace VectorSearch.Tests;
@@ -34,13 +34,52 @@ public class TimingTests
     [Fact]
     public void Warm_up_runs_past_a_slow_start()
     {
-        // 600 ms of slow queries (3 ms), then fast ones (1 ms), like code that gets recompiled optimized.
-        var clock = Stopwatch.StartNew();
-        var w = Timing.WarmUntilSteady(_ => { Spin(clock.ElapsedMilliseconds < 600 ? 3 : 1); return []; }, queries: 10);
+        // On a test clock: queries take 3 ms for the first 600 ms, while the JIT keeps compiling, then 1 ms,
+        // like code that gets recompiled optimized. No wall time, so a busy machine cannot change the result.
+        //   batch 1: 84 queries at 3 ms (0-252 ms), no previous batch
+        //   batch 2: 84 at 3 ms (252-504), same mean but the JIT compiled
+        //   batch 3: 32 at 3 ms, then 154 at 1 ms (504-754), mean 1.34, the JIT compiled
+        //   batch 4: 250 at 1 ms (754-1004), mean 1.00, 26% below batch 3
+        //   batch 5: 250 at 1 ms (1004-1254), mean 1.00: steady
+        var clock = new TestClock();
+        long compiled = 0;
+        var w = Timing.WarmUntilSteady(
+            _ =>
+            {
+                bool slow = clock.Ms < 600;
+                if (slow) compiled++;
+                clock.Ms += slow ? 3 : 1;
+                return [];
+            },
+            queries: 10, clock, () => compiled);
         Assert.True(w.Steady);
-        Assert.True(w.Batches >= 3, $"{w.Batches} batches");
-        Assert.InRange(w.LastMeanMs, 0.9, 1.5);
+        Assert.Equal(5, w.Batches);
+        Assert.Equal(1.0, w.LastMeanMs, 9);
+        Assert.Equal(1.254, w.Seconds, 9);
     }
+
+    [Fact]
+    public void Warm_up_is_not_steady_while_the_JIT_keeps_compiling()
+    {
+        // Every query takes 1 ms, but a method is compiled in every batch: never steady, all batches run.
+        var clock = new TestClock();
+        long compiled = 0;
+        var w = Timing.WarmUntilSteady(_ => { compiled++; clock.Ms += 1; return []; }, queries: 3, clock, () => compiled);
+        Assert.False(w.Steady);
+        Assert.Equal(Timing.MaxBatches, w.Batches);
+        Assert.Equal(1.0, w.LastMeanMs, 9);
+    }
+
+    [Fact]
+    public void The_JIT_counter_counts_a_new_compile()
+    {
+        long before = Timing.CompiledMethods();
+        Assert.Equal(42, NotCalledBefore());
+        Assert.True(Timing.CompiledMethods() > before);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int NotCalledBefore() => 42;
 
     [Fact]
     public void Warm_up_wraps_around_the_queries()
@@ -93,9 +132,11 @@ public class TimingTests
         Assert.Throws<InvalidOperationException>(() => IvfExperiment.RequireNearExactCost(double.NaN, "test"));
     }
 
-    static void Spin(double ms)
+    /// <summary>A clock that moves only when a test moves it, in whole milliseconds.</summary>
+    sealed class TestClock : TimeProvider
     {
-        long end = Stopwatch.GetTimestamp() + (long)(ms * Stopwatch.Frequency / 1000);
-        while (Stopwatch.GetTimestamp() < end) { }
+        public long Ms;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Ms;
     }
 }

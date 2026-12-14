@@ -37,26 +37,36 @@ public static class Timing
     /// Runs <paramref name="search"/> over queries 0..<paramref name="queries"/>-1 (wrapping around) in batches
     /// until <see cref="IsSteady"/>, or <see cref="MaxBatches"/> batches. Call it unpinned.
     /// </summary>
-    public static WarmUp WarmUntilSteady(Func<int, Neighbor[]> search, int queries)
+    public static WarmUp WarmUntilSteady(Func<int, Neighbor[]> search, int queries) =>
+        WarmUntilSteady(search, queries, TimeProvider.System, CompiledMethods);
+
+    /// <summary>How many methods the JIT has compiled so far, on any thread of this process.</summary>
+    internal static long CompiledMethods() => JitInfo.GetCompiledMethodCount();
+
+    /// <summary>
+    /// The same, with the clock and the JIT's compiled-method count passed in, so a test can run the loop on a
+    /// clock it controls instead of wall time on a machine that may be busy.
+    /// </summary>
+    internal static WarmUp WarmUntilSteady(Func<int, Neighbor[]> search, int queries, TimeProvider time, Func<long> compiledMethods)
     {
         ArgumentNullException.ThrowIfNull(search);
         if (queries < 1) throw new ArgumentOutOfRangeException(nameof(queries), queries, "Must be at least 1.");
-        var clock = Stopwatch.StartNew();
+        long first = time.GetTimestamp();
         double previous = double.NaN;
         int q = 0;
         for (int batch = 1; batch <= MaxBatches; batch++)
         {
-            long compiledBefore = JitInfo.GetCompiledMethodCount();
-            long start = Stopwatch.GetTimestamp();
+            long compiledBefore = compiledMethods();
+            long start = time.GetTimestamp();
             int n = 0;
             do { search(q); q = (q + 1) % queries; n++; }
-            while (n < MinBatchQueries || Stopwatch.GetElapsedTime(start).TotalMilliseconds < BatchMs);
-            double mean = Stopwatch.GetElapsedTime(start).TotalMilliseconds / n;
-            if (IsSteady(previous, mean, compiledBefore, JitInfo.GetCompiledMethodCount()))
-                return new WarmUp(batch, clock.Elapsed.TotalSeconds, true, mean);
+            while (n < MinBatchQueries || time.GetElapsedTime(start).TotalMilliseconds < BatchMs);
+            double mean = time.GetElapsedTime(start).TotalMilliseconds / n;
+            if (IsSteady(previous, mean, compiledBefore, compiledMethods()))
+                return new WarmUp(batch, time.GetElapsedTime(first).TotalSeconds, true, mean);
             previous = mean;
         }
-        return new WarmUp(MaxBatches, clock.Elapsed.TotalSeconds, false, previous);
+        return new WarmUp(MaxBatches, time.GetElapsedTime(first).TotalSeconds, false, previous);
     }
 
     /// <summary>

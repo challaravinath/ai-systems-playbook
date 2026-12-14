@@ -35,8 +35,17 @@ public sealed class HnswIndex : IVectorIndex
     public int EfConstruction { get; }
     public NeighborSelection Selection { get; }
 
-    /// <summary>The ef used by <see cref="Search(ReadOnlySpan{float}, int)"/>. Default 64 (ours, a starting point; the sweep picks real values).</summary>
-    public int EfSearch { get; set; } = 64;
+    /// <summary>The ef used by <see cref="Search(ReadOnlySpan{float}, int)"/>, at least 1. Default 64 (ours, a starting point; the sweep picks real values).</summary>
+    public int EfSearch
+    {
+        get => efSearch;
+        set
+        {
+            if (value < 1) throw new ArgumentOutOfRangeException(nameof(EfSearch), value, "Must be at least 1.");
+            efSearch = value;
+        }
+    }
+    int efSearch = 64;
 
     internal HnswGraph Graph => graph;
 
@@ -135,7 +144,7 @@ public sealed class HnswIndex : IVectorIndex
             var ev = vectors[e.Id];
             bool nearerToBase = true;
             foreach (int r in kept)
-                if (Distance.Score(metric, ev, vectors[r]) <= e.Score) { nearerToBase = false; break; }
+                if (ExactSearch.CheckedScore(metric, ev, vectors[r], e.Id) <= e.Score) { nearerToBase = false; break; }
             if (nearerToBase) kept.Add(e.Id);
         }
         return kept.ToArray();
@@ -149,7 +158,8 @@ public sealed class HnswIndex : IVectorIndex
         return ids;
     }
 
-    float Score(ReadOnlySpan<float> a, int id) => Distance.Score(Metric, a, vectors[id]);
+    /// <summary>The score to vector <paramref name="id"/>; an OverflowException if it is NaN, as in exact search and IVF.</summary>
+    float Score(ReadOnlySpan<float> a, int id) => ExactSearch.CheckedScore(Metric, a, vectors[id], id);
 
     /// <summary>Up to k nearest vectors, nearest first, searching layer 0 with ef = max(EfSearch, k).</summary>
     public Neighbor[] Search(ReadOnlySpan<float> query, int k) => Search(query, k, EfSearch, out _);
