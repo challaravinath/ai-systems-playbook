@@ -96,8 +96,14 @@ public static class Texmex
             file.ReadExactly(buffer);
             int rowD = BinaryPrimitives.ReadInt32LittleEndian(buffer);
             if (rowD != d) throw new InvalidDataException($"{path}: row {i} says dimension {rowD}, expected {d}.");
-            Buffer.BlockCopy(buffer, 4, values, (int)(i * d * 4), d * 4);
+            MemoryMarshal.Cast<byte, T>(buffer.AsSpan(4)).CopyTo(values.AsSpan(ValueIndex(i, d), d));
         }
         return (values, d);
     }
+
+    /// <summary>
+    /// Where row <paramref name="row"/> starts in the values array. Counted in values, not bytes, in long: the
+    /// byte offset of a row passes int.MaxValue at 4,194,304 rows of 128, well inside one array.
+    /// </summary>
+    internal static int ValueIndex(long row, int d) => checked((int)(row * d));
 }

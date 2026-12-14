@@ -173,6 +173,67 @@ public class HnswIndexTests
     }
 
     [Fact]
+    public void EfSearch_below_1_is_refused_when_set()
+    {
+        var index = HnswIndex.Build(SevenPoints, Metric.SquaredL2, 2, 4, 1);
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() => index.EfSearch = 0);
+        Assert.Equal(nameof(HnswIndex.EfSearch), e.ParamName);
+        Assert.Throws<ArgumentOutOfRangeException>(() => index.EfSearch = -5);
+        Assert.Equal(64, index.EfSearch);                       // a refused value leaves the old one
+        index.EfSearch = 1;
+        Assert.Equal(1, index.EfSearch);
+    }
+
+    // Finite inputs can still give a NaN score: with Dot, 1e20 * 1e20 + 1e20 * -1e20 is +inf + -inf.
+    // Exact search and IVF throw OverflowException on it; HNSW must too, not rank the NaN.
+
+    [Fact]
+    public void Overflowing_dot_in_a_search_is_reported_not_ranked()
+    {
+        var data = new VectorSet([1f, 0f, 0f, 1f, 1e20f, -1e20f, 0.5f, 0.5f], 2);
+        var index = HnswIndex.Build(data, Metric.Dot, m: 2, efConstruction: 10, seed: 1);   // builds: no NaN among the data
+        Assert.Throws<OverflowException>(() => new ExactSearch(data, Metric.Dot).Search([1e20f, 1e20f], 4));
+        Assert.Throws<OverflowException>(() => index.Search([1e20f, 1e20f], 4, 10, out _));
+    }
+
+    [Fact]
+    public void Overflowing_dot_at_the_entry_point_is_reported()
+    {
+        // One vector: the search scores only the entry point.
+        var index = HnswIndex.Build(new VectorSet([1e20f, -1e20f], 2), Metric.Dot, m: 2, efConstruction: 10, seed: 1);
+        Assert.Throws<OverflowException>(() => index.Search([1e20f, 1e20f], 1));
+    }
+
+    [Fact]
+    public void Overflowing_dot_between_data_vectors_stops_the_build()
+    {
+        // The second insert scores vector 1 against vector 0: 1e40 - 1e40 in float is +inf + -inf.
+        var data = new VectorSet([1e20f, 1e20f, 1e20f, -1e20f], 2);
+        Assert.Throws<OverflowException>(() => HnswIndex.Build(data, Metric.Dot, m: 2, efConstruction: 10, seed: 1));
+    }
+
+    [Fact]
+    public void Overflowing_dot_between_two_candidates_stops_the_selection()
+    {
+        // Both candidates score fine against the base node; only candidate against candidate is NaN.
+        var data = new VectorSet([1f, 0f, 1e20f, 1e20f, 1e20f, -1e20f], 2);
+        Neighbor[] sorted = [new Neighbor(1, -1e20f), new Neighbor(2, -1e20f)];
+        Assert.Throws<OverflowException>(() => HnswIndex.SelectHeuristic(data, Metric.Dot, sorted, 2));
+    }
+
+    [Fact]
+    public void Overflowing_dot_when_a_full_list_is_trimmed_is_reported()
+    {
+        // Node 0's layer-0 list is full (2m = 4 links). Adding a fifth scores every listed node and the new one
+        // against node 0 to pick who stays; node 0 against the new node 5 is NaN.
+        var data = new VectorSet([1e20f, 1e20f, 1f, 0f, 0f, 1f, 1f, 1f, 2f, 0f, 1e20f, -1e20f], 2);
+        var index = new HnswIndex(data, Metric.Dot, m: 2, efConstruction: 10, NeighborSelection.Simple);
+        for (int i = 0; i < 6; i++) index.Graph.AddNode(0);
+        index.Graph.SetNeighbors(0, 0, [1, 2, 3, 4]);
+        Assert.Throws<OverflowException>(() => index.AddLink(0, 5, 0));
+    }
+
+    [Fact]
     public void Bad_arguments_throw()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => HnswIndex.Build(SevenPoints, Metric.SquaredL2, 1, 10, 1));
