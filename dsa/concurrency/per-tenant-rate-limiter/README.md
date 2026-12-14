@@ -5,6 +5,8 @@
 **Code:** `src/TenantRateLimiter/`. **Tests:** 31, run with `dotnet test`. **Demo:** `demo/`, on the Azure LLM inference trace
 **Book:** a guided version, with a paper walkthrough, code flow and exercises, is Chapter 2 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
+Learning code, built to understand how this works. It isn't production code.
+
 ---
 
 ## 0. The problem

@@ -10,7 +10,7 @@
 **Code:** `src/VectorSearch/Shared/` (distances, exact search, the heap), `src/VectorSearch/Ivf/` (k-means, the IVF index), `src/VectorSearch/Hnsw/` (the graph, layer search, neighbour selection). **Tests:** 145, run with `dotnet test`
 **Book:** this topic will become a chapter of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems), with the step-by-step walkthrough and the design decisions.
 
-I'll keep this page focused on the implementation, the measurements and the assumptions behind them.
+Learning code, built to understand how this works. It isn't production code. I'll keep this page focused on the implementation, the measurements and the assumptions behind them.
 
 ---
 
@@ -189,6 +189,15 @@ Three things stay in the code because of this. Every index is timed through one 
 - **Shows, Part A.** How much recall each nprobe buys and what share of the data it costs, measured against a known answer key. That IVF over all lists equals exact search. That memory layout changes speed without changing results.
 - **Shows, Part B.** Recall against work and time for 6 HNSW build settings, with build time and memory. The heuristic's effect on clustered data (tested). That which index wins depends on the data, and a way to measure why.
 - **Doesn't show.** Text embeddings, other hardware, many questions at once, inserts or deletes after the build, memory-mapped indexes, compression (product quantization) or filters. Times come from one laptop. Compare numbers within one results file. Exact search's time depends on .NET's dynamic PGO (21.8 ms here, up to about 60 ms under BenchmarkDotNet). It is only a reference line and doesn't enter the IVF vs HNSW comparison.
+
+## What production would still need
+
+- **Changing data.** No inserts or deletes after the build. The HNSW paper lists "add support for element updates and removal" as future work.
+- **Restarts.** The index isn't saved. Every start builds it again, which took about 4.4 minutes for HNSW on SIFT1M here.
+- **Memory.** Everything sits in RAM as full 32-bit floats. A billion vectors of 128 would need 512 GB for the vectors alone, before any index.
+- **Filters.** No metadata filters, such as searching only one user's documents.
+- **More than one machine.** One process holds the whole index. No sharding and no copies.
+- **Watching quality.** Recall here is measured against an answer key. A live system has no answer key, so it has to sample queries and check them some other way.
 
 ## Run it
 

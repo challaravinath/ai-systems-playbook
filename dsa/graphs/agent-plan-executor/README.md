@@ -6,6 +6,8 @@
 **Code:** `src/AgentDag/Plan.cs`, `src/AgentDag/DagExecutor.cs`. **Tests:** 48, run with `dotnet test`
 **Book:** a guided version, with worked examples, the design decisions and what-if experiments, is Chapter 4 of [From Algorithms to AI Systems](https://leanpub.com/fromalgorithmstoaisystems).
 
+Learning code, built to understand how this works. It isn't production code.
+
 ---
 
 ## 0. The problem
