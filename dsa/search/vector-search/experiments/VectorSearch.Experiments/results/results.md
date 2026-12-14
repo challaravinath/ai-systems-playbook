@@ -9,7 +9,7 @@ A = contiguous lists (the index). B = ids only, pointing back into the base set 
 
 ## nlist = 256
 
-k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 9.106E+009 -> 5.717E+009, 2.2 s. Build: 0.8 s. List sizes: min 544, max 8,821, mean 3,906, standard deviation 1,189.
+k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 9.106E+009 in round 1, 5.717E+009 in the last round, 2.2 s. Build: 0.8 s. List sizes: min 544, max 8,821, mean 3,906, standard deviation 1,189.
 
 Same-work check passed: at nprobe = 256, IVF took 23.450 ms vs exact 21.815 ms (7 % apart, limit 20 %).
 
@@ -27,7 +27,7 @@ Same-work check passed: at nprobe = 256, IVF took 23.450 ms vs exact 21.815 ms (
 
 ## nlist = 512
 
-k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 8.314E+009 -> 5.332E+009, 3.8 s. Build: 2.2 s. List sizes: min 137, max 6,928, mean 1,953, standard deviation 743.
+k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 8.314E+009 in round 1, 5.332E+009 in the last round, 3.8 s. Build: 2.2 s. List sizes: min 137, max 6,928, mean 1,953, standard deviation 743.
 
 Same-work check passed: at nprobe = 512, IVF took 24.024 ms vs exact 21.815 ms (10 % apart, limit 20 %).
 
@@ -46,7 +46,7 @@ Same-work check passed: at nprobe = 512, IVF took 24.024 ms vs exact 21.815 ms (
 
 ## nlist = 1024
 
-k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 7.651E+009 -> 4.961E+009, 7.7 s. Build: 5.0 s. List sizes: min 0, max 3,823, mean 977, standard deviation 432.
+k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 7.651E+009 in round 1, 4.961E+009 in the last round, 7.7 s. Build: 5.0 s. List sizes: min 0, max 3,823, mean 977, standard deviation 432.
 
 Same-work check passed: at nprobe = 1024, IVF took 25.480 ms vs exact 21.815 ms (17 % apart, limit 20 %).
 
@@ -66,7 +66,7 @@ Same-work check passed: at nprobe = 1024, IVF took 25.480 ms vs exact 21.815 ms 
 
 ## nlist = 2048
 
-k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 7.009E+009 -> 4.590E+009, 17.3 s. Build: 8.7 s. List sizes: min 0, max 3,572, mean 488, standard deviation 285.
+k-means: 20 rounds, converged False, empty-cluster reseeds 0, cost 7.009E+009 in round 1, 4.590E+009 in the last round, 17.3 s. Build: 8.7 s. List sizes: min 0, max 3,572, mean 488, standard deviation 285.
 
 **Same-work check FAILED:** at nprobe = 2048, IVF took 27.810 ms vs exact 21.815 ms (27 % apart, limit 20 %). Times for this nlist are not reported.
 
