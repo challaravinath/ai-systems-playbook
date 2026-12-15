@@ -3,8 +3,8 @@ namespace KvCache.Eviction;
 /// <summary>
 /// Evicts the kept block that has gone longest without a holder: a queue of kept blocks, oldest at the head,
 /// plus a map from block to its queue node so a hit can pull a block out of the middle in O(1).
-/// This is the order of vLLM's free queue for cached blocks: "When the head block (least recently used
-/// block) of the free queue is cached, we have to evict the block".
+/// This is the order of vLLM's free queue for cached blocks. vLLM's design doc: "When the head block (least
+/// recently used block) of the free queue is cached, we have to evict the block".
 /// </summary>
 public sealed class LruPolicy : IEvictionPolicy
 {

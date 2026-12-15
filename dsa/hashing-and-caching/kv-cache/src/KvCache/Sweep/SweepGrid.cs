@@ -8,8 +8,8 @@ namespace KvCache.Sweep;
 /// policy must reach the ceiling. That last size is a control for the harness, not a realistic GPU.
 /// <para>
 /// For each GPU size and window: LRU, ARC and Belady on the GPU alone, then LRU and ARC with a CPU tier of
-/// <see cref="CpuMultiple"/> times the GPU (a disk tier below holds the rest). Belady has no tiered case: with a
-/// second chance below it stops being the best possible GPU eviction.
+/// <see cref="CpuMultiple"/> times the GPU (a disk tier below holds the rest). Belady has no tiered case: it is the
+/// yardstick for the GPU alone, and with a second chance below, the best GPU eviction depends on that tier.
 /// </para>
 /// </summary>
 public static class SweepGrid

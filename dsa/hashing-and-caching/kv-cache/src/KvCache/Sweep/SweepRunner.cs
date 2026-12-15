@@ -10,12 +10,12 @@ namespace KvCache.Sweep;
 /// and returns every count as one row.
 /// <list type="bullet">
 /// <item>ARC gets the GPU size as its capacity.</item>
-/// <item>Belady gets the full-block keys of the requests that run (<see cref="TraceReplay.Fitting(IEnumerable{TraceRequest}, int, int)"/>),
+/// <item>Belady gets the full-block keys of the requests that run (<see cref="TraceReplay.Fitting(IEnumerable{TraceRequest}, int, int)"/>).
 /// That is exactly the stream the replay feeds it: Fitting skips by the same rule as the replay, every other request
 /// is admitted (the replay throws on a refusal), and each admission reports all its full-block keys in order. So the
 /// stream is always used up exactly.</item>
-/// <item>Belady with tiers is refused (TieredCache throws): with a second chance below, it stops being the best
-/// possible GPU eviction.</item>
+/// <item>Belady with tiers is refused (TieredCache throws): it is the yardstick for the GPU alone, and with a
+/// second chance below, the best GPU eviction depends on that tier.</item>
 /// </list>
 /// The ceiling is computed over the same requests that run.
 /// </summary>
