@@ -28,7 +28,7 @@ public static class SweepReport
             var c = r.Case;
             sb.Append(string.Join(',', new object?[]
             {
-                c.Trace, c.GpuBlocks, c.Policy, c.Window, c.CpuBlocks, r.Admitted, r.Skipped, r.EarlyReleases, r.LookedUp,
+                c.Trace, c.GpuBlocks, c.Policy.Label(), c.Window, c.CpuBlocks, r.Admitted, r.Skipped, r.EarlyReleases, r.LookedUp,
                 r.Ceiling, r.GpuHits, r.LoadedFromCpu, r.LoadedFromDisk, r.Recomputed, r.MovedToCpu, r.MovedToDisk,
                 r.CopiesDropped, r.Evictions, r.PeakHeld,
             }.Select(v => Convert.ToString(v, Invariant)))).Append('\n');
@@ -57,7 +57,7 @@ public static class SweepReport
             foreach (var r in ordered)
             {
                 sb.Append(string.Create(Invariant,
-                    $"| {r.Case.GpuBlocks} | {r.Case.Window} | {r.Case.Policy} | {(r.Case.CpuBlocks is { } cpu ? cpu.ToString(Invariant) : "off")} "
+                    $"| {r.Case.GpuBlocks} | {r.Case.Window} | {r.Case.Policy.Label()} | {(r.Case.CpuBlocks is { } cpu ? cpu.ToString(Invariant) : "off")} "
                     + $"| {r.GpuHits} | {Percent(r.GpuHits, r.Ceiling)} | {r.LoadedFromCpu} | {Percent(r.GpuHits + r.LoadedFromCpu, r.Ceiling)} | {r.LoadedFromDisk} "
                     + $"| {r.Recomputed} | {r.EarlyReleases} | {r.Skipped} | {r.Ceiling} |\n"));
             }

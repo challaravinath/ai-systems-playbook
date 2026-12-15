@@ -4,7 +4,7 @@ namespace KvCache.Tests.Sweep;
 
 public class SweepChecksTests
 {
-    // A row with only the fields the checks read; everything else is zero.
+    // A row with the fields the checks read set from the arguments; the rest are fixed and play no part.
     private static SweepRow Row(Policy policy, long hits, long ceiling = 100, long evictions = 5, int gpu = 10, int window = 1,
         int? cpu = null, long fromCpu = 0, long fromDisk = 0, string trace = "t") =>
         new(new SweepCase(trace, gpu, policy, window, cpu), Admitted: 50, Skipped: 0, EarlyReleases: 0, LookedUp: 200,
@@ -25,7 +25,7 @@ public class SweepChecksTests
     {
         var report = SweepChecks.Check([Row(Policy.Lru, 101), Row(Policy.Belady, 90)]);
 
-        Assert.Contains(report.Failures, f => f.Contains("ceiling") && f.Contains("Lru"));
+        Assert.Contains(report.Failures, f => f.Contains("ceiling") && f.Contains("LRU"));
     }
 
     [Fact]
@@ -51,8 +51,8 @@ public class SweepChecksTests
 
         Assert.Empty(report.Failures);
         Assert.Equal(2, report.Findings.Count);
-        Assert.Contains(report.Findings, f => f.StartsWith("Lru beat Belady"));
-        Assert.Contains(report.Findings, f => f.StartsWith("Arc beat Belady"));
+        Assert.Contains(report.Findings, f => f.StartsWith("LRU beat Belady"));
+        Assert.Contains(report.Findings, f => f.StartsWith("ARC beat Belady"));
     }
 
     [Fact]
@@ -83,6 +83,14 @@ public class SweepChecksTests
 
         var failure = Assert.Single(report.Failures);
         Assert.Contains("no Belady row", failure);
+    }
+
+    [Fact]
+    public void A_case_reads_plainly_in_messages()
+    {
+        Assert.Equal("conv, 10 GPU blocks, LRU, window 8, no tiers", new SweepCase("conv", 10, Policy.Lru, 8, null).ToString());
+        Assert.Equal("conv, 10 GPU blocks, ARC, window 1, CPU tier 40 blocks", new SweepCase("conv", 10, Policy.Arc, 1, 40).ToString());
+        Assert.Throws<ArgumentOutOfRangeException>(() => ((Policy)9).Label());
     }
 
     [Fact]

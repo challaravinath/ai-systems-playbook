@@ -19,8 +19,8 @@ public class SweepReportTests
         Assert.Equal(3, lines.Length);
         Assert.Equal("trace,gpu_blocks,policy,window,cpu_blocks,admitted,skipped,early_releases,looked_up,ceiling,gpu_hits,"
             + "loaded_from_cpu,loaded_from_disk,recomputed,moved_to_cpu,moved_to_disk,copies_dropped,evictions,peak_held", lines[0]);
-        Assert.Equal("conv,10,Lru,8,,50,1,2,300,200,40,0,0,7,8,9,3,11,10", lines[1]);
-        Assert.Equal("conv,10,Arc,8,40,50,1,2,300,200,45,12,3,7,8,9,3,11,10", lines[2]);
+        Assert.Equal("conv,10,LRU,8,,50,1,2,300,200,40,0,0,7,8,9,3,11,10", lines[1]);
+        Assert.Equal("conv,10,ARC,8,40,50,1,2,300,200,45,12,3,7,8,9,3,11,10", lines[2]);
     }
 
     [Fact]
@@ -66,8 +66,8 @@ public class SweepReportTests
 
         Assert.Contains("## conv", md);
         Assert.Contains("## tool", md);
-        Assert.Contains("| 10 | 8 | Lru | off | 50 | 25.0% | 0 | 25.0% | 0 | 7 |", md);
-        Assert.Contains("| 10 | 8 | Lru | 40 | 50 | 25.0% | 30 | 40.0% | 20 | 7 |", md);
+        Assert.Contains("| 10 | 8 | LRU | off | 50 | 25.0% | 0 | 25.0% | 0 | 7 |", md);
+        Assert.Contains("| 10 | 8 | LRU | 40 | 50 | 25.0% | 30 | 40.0% | 20 | 7 |", md);
         Assert.Contains("| 10 | 8 | Belady | off | 150 | 75.0% | 0 | 75.0% | 0 | 7 |", md);
         Assert.True(md.IndexOf("## conv", StringComparison.Ordinal) < md.IndexOf("## tool", StringComparison.Ordinal));
     }
@@ -78,14 +78,14 @@ public class SweepReportTests
         var rows = new[] { Row("conv", Policy.Lru, 50) };
 
         var clean = SweepReport.Markdown(rows, failures: [], findings: []);
-        var broken = SweepReport.Markdown(rows, failures: ["reuse above the ceiling"], findings: ["Lru beat Belady"]);
+        var broken = SweepReport.Markdown(rows, failures: ["reuse above the ceiling"], findings: ["LRU beat Belady"]);
 
         Assert.Contains("Failures: none", clean);
         Assert.Contains("Findings: none", clean);
         Assert.Equal(2, clean.Split("Failures").Length);
         Assert.DoesNotContain("Failures:\n", clean);
         Assert.Contains("- reuse above the ceiling", broken);
-        Assert.Contains("- Lru beat Belady", broken);
+        Assert.Contains("- LRU beat Belady", broken);
         Assert.DoesNotContain("Failures: none", broken);
     }
 
@@ -103,8 +103,8 @@ public class SweepReportTests
         var md = SweepReport.Markdown(rows, [], []);
 
         int Where(string cells) => md.IndexOf(cells, StringComparison.Ordinal);
-        Assert.True(Where("| 8 | Lru | off") < Where("| 8 | Belady | off"));
-        Assert.True(Where("| 8 | Belady | off") < Where("| 8 | Lru | 40"));
-        Assert.True(Where("| 8 | Lru | 40") < Where("| 32 | Arc | off"));
+        Assert.True(Where("| 8 | LRU | off") < Where("| 8 | Belady | off"));
+        Assert.True(Where("| 8 | Belady | off") < Where("| 8 | LRU | 40"));
+        Assert.True(Where("| 8 | LRU | 40") < Where("| 32 | ARC | off"));
     }
 }

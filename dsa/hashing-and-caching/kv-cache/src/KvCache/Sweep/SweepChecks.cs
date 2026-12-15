@@ -14,7 +14,8 @@ namespace KvCache.Sweep;
 /// Findings (reported, not failures): LRU or ARC with more GPU hits than Belady on the same trace, GPU size and
 /// window, without tiers. Belady matched a brute-force search on all 300 small chained-key workloads in
 /// OptimalityTests, but it is not proven best here: when keys aren't chained (a key can appear without its parent)
-/// LRU or ARC can beat it. So a beat is something to look at, not a broken rule.
+/// LRU or ARC can beat it (OptimalityTests.With_unchained_keys_ARC_can_beat_Belady). So a beat is something to look
+/// at, not a broken rule.
 /// </para>
 /// </summary>
 public static class SweepChecks
@@ -48,7 +49,7 @@ public static class SweepChecks
                 continue;
             }
             foreach (var row in group.Where(r => r.Case.Policy != Policy.Belady && r.GpuHits > belady.GpuHits))
-                findings.Add($"{row.Case.Policy} beat Belady on {trace} at {gpu} GPU blocks, window {window}: {row.GpuHits} against {belady.GpuHits} hit blocks.");
+                findings.Add($"{row.Case.Policy.Label()} beat Belady on {trace} at {gpu} GPU blocks, window {window}: {row.GpuHits} against {belady.GpuHits} hit blocks.");
         }
 
         return (failures, findings);
