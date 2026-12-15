@@ -33,8 +33,8 @@ namespace KvCache.Tiers;
 /// </list>
 /// </para>
 /// <para>
-/// Belady is refused here. It is the best possible eviction order for one tier; with a second chance in a
-/// lower tier, the best GPU eviction is a different question, so it would no longer be the yardstick.
+/// Belady is refused here. It is the yardstick for the GPU alone; with a second chance in a lower tier, the best
+/// GPU eviction depends on what that tier holds, so it would no longer be a fair yardstick.
 /// </para>
 /// </summary>
 public sealed class TieredCache : IBlockManager
