@@ -7,7 +7,7 @@ public class BlockHashTests
     private static int[] Tokens(int count, int start = 1) => Enumerable.Range(start, count).ToArray();
 
     [Fact]
-    public void SamePrefixGivesSameKeys()
+    public void Same_prefix_gives_same_keys()
     {
         var a = BlockHash.ForFullBlocks(Tokens(12), blockSize: 4);
         var b = BlockHash.ForFullBlocks(Tokens(12), blockSize: 4);
@@ -18,7 +18,7 @@ public class BlockHashTests
     }
 
     [Fact]
-    public void ADifferenceChangesThatBlockAndEveryBlockAfterIt()
+    public void A_difference_changes_that_block_and_every_block_after_it()
     {
         var original = Tokens(16);
         var changed = Tokens(16);
@@ -38,7 +38,7 @@ public class BlockHashTests
     /// first block get a different key.
     /// </summary>
     [Fact]
-    public void SameTokensAfterADifferentPrefixGetADifferentKey()
+    public void Same_tokens_after_a_different_prefix_get_a_different_key()
     {
         var a = BlockHash.ForFullBlocks([1, 2, 3, 4, 9, 9, 9, 9], blockSize: 4);
         var b = BlockHash.ForFullBlocks([5, 6, 7, 8, 9, 9, 9, 9], blockSize: 4);
@@ -47,7 +47,7 @@ public class BlockHashTests
     }
 
     [Fact]
-    public void PartlyFilledLastBlockGetsNoKey()
+    public void Partly_filled_last_block_gets_no_key()
     {
         var keys = BlockHash.ForFullBlocks(Tokens(10), blockSize: 4);
         var fullOnly = BlockHash.ForFullBlocks(Tokens(8), blockSize: 4);
@@ -56,14 +56,14 @@ public class BlockHashTests
     }
 
     [Fact]
-    public void TooFewTokensForOneBlockGiveNoKeys()
+    public void Too_few_tokens_for_one_block_give_no_keys()
     {
         Assert.Empty(BlockHash.ForFullBlocks([], blockSize: 4));
         Assert.Empty(BlockHash.ForFullBlocks([1, 2, 3], blockSize: 4));
     }
 
     [Fact]
-    public void OrderInsideABlockMatters()
+    public void Order_inside_a_block_matters()
     {
         var a = BlockHash.ForFullBlocks([1, 2, 3, 4], blockSize: 4);
         var b = BlockHash.ForFullBlocks([2, 1, 3, 4], blockSize: 4);
@@ -72,7 +72,7 @@ public class BlockHashTests
     }
 
     [Fact]
-    public void DifferentSaltsDoNotShareKeys()
+    public void Different_salts_do_not_share_keys()
     {
         var tenantA = BlockHash.ForFullBlocks(Tokens(12), blockSize: 4, salt: 1);
         var tenantB = BlockHash.ForFullBlocks(Tokens(12), blockSize: 4, salt: 2);
@@ -81,12 +81,13 @@ public class BlockHashTests
     }
 
     /// <summary>
-    /// Keys must not change between runs or machines, or results stop reproducing from the tag.
+    /// Keys must not change between runs or machines, or results stop being reproducible.
     /// .NET's HashCode is seeded per process, which is why the code doesn't use it. The expected values
-    /// were computed by a separate Python version of the same FNV-1a chain, not copied from this code's output.
+    /// were computed independently, with a separate FNV-1a implementation of the same chain, not copied from this
+    /// code's output.
     /// </summary>
     [Fact]
-    public void KeysAreFixedAcrossRuns()
+    public void Keys_are_fixed_across_runs()
     {
         Assert.Equal(0xA8C7F832281A39C5UL, BlockHash.Root());
         Assert.Equal(0x9A42ECDF0D0E388CUL, BlockHash.ForFullBlocks([1, 2, 3, 4], blockSize: 4)[0]);
@@ -95,6 +96,6 @@ public class BlockHashTests
     [Theory]
     [InlineData(0)]
     [InlineData(-4)]
-    public void BlockSizeMustBePositive(int blockSize) =>
+    public void Block_size_must_be_positive(int blockSize) =>
         Assert.Throws<ArgumentOutOfRangeException>(() => BlockHash.ForFullBlocks(Tokens(8), blockSize));
 }

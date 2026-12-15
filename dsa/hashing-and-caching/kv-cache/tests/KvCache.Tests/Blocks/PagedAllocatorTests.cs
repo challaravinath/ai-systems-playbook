@@ -6,7 +6,7 @@ public class PagedAllocatorTests
 {
     /// <summary>Turn 1 of the three-turn example: 10 tokens in blocks of 4 use 3 blocks and leave 2 slots unused.</summary>
     [Fact]
-    public void TenTokensInBlocksOfFourUseThreeBlocks()
+    public void Ten_tokens_in_blocks_of_four_use_three_blocks()
     {
         var kv = new PagedAllocator(capacity: 8, blockSize: 4);
 
@@ -22,7 +22,7 @@ public class PagedAllocatorTests
     }
 
     [Fact]
-    public void GrowingFillsTheLastBlockBeforeTakingANewOne()
+    public void Growing_fills_the_last_block_before_taking_a_new_one()
     {
         var kv = new PagedAllocator(capacity: 8, blockSize: 4);
         kv.TryAppend(1, 10);
@@ -37,7 +37,7 @@ public class PagedAllocatorTests
     }
 
     [Fact]
-    public void AppendIsAllOrNothing()
+    public void Append_is_all_or_nothing()
     {
         var kv = new PagedAllocator(capacity: 3, blockSize: 4);
         kv.TryAppend(1, 8);
@@ -51,7 +51,7 @@ public class PagedAllocatorTests
     }
 
     [Fact]
-    public void FailedAppendLeavesAnExistingSequenceUnchanged()
+    public void Failed_append_leaves_an_existing_sequence_unchanged()
     {
         var kv = new PagedAllocator(capacity: 3, blockSize: 4);
         kv.TryAppend(1, 10);
@@ -66,7 +66,7 @@ public class PagedAllocatorTests
     }
 
     [Fact]
-    public void FreeEmptiesEveryBlockOfTheSequence()
+    public void Free_empties_every_block_of_the_sequence()
     {
         var kv = new PagedAllocator(capacity: 8, blockSize: 4);
         kv.TryAppend(1, 10);
@@ -84,7 +84,7 @@ public class PagedAllocatorTests
     [Theory]
     [InlineData(0)]
     [InlineData(-3)]
-    public void AppendNeedsAtLeastOneToken(int tokens)
+    public void Append_needs_at_least_one_token(int tokens)
     {
         var kv = new PagedAllocator(capacity: 2, blockSize: 4);
 
@@ -92,7 +92,7 @@ public class PagedAllocatorTests
     }
 
     [Fact]
-    public void TableRejectsTheWrongNumberOfBlocks()
+    public void Table_rejects_the_wrong_number_of_blocks()
     {
         var table = new BlockTable(blockSize: 4);
 
@@ -108,7 +108,7 @@ public class PagedAllocatorTests
     [InlineData(1, 1)]
     [InlineData(2, 4)]
     [InlineData(3, 16)]
-    public void WasteNeverExceedsOnePartialBlockPerSequence(int seed, int blockSize)
+    public void Waste_never_exceeds_one_partial_block_per_sequence(int seed, int blockSize)
     {
         const int capacity = 24;
         var kv = new PagedAllocator(capacity, blockSize);

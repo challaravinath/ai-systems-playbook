@@ -95,7 +95,7 @@ public class SingleQueueCacheTests
     /// queue head handed to it is the old copy of that key. Queue states are written after each step.
     /// </summary>
     [Fact]
-    public void BehindAMissTheBlockStaysPrivateEvenIfItsOldCopyIsAtTheHead()
+    public void Behind_a_miss_the_block_stays_private_even_if_its_old_copy_is_at_the_head()
     {
         var cache = new SingleQueueCache(capacity: 3, blockSize: 4);
         cache.TryAdmit(1, [1, 2], 0);
@@ -121,7 +121,7 @@ public class SingleQueueCacheTests
     /// behind it. PrefixCache takes the empty block and keeps 11.
     /// </summary>
     [Fact]
-    public void HeadIsEvictedEvenWithAnEmptyBlockWaiting()
+    public void Head_is_evicted_even_with_an_empty_block_waiting()
     {
         var single = new SingleQueueCache(capacity: 4, blockSize: 4);
         var emptyFirst = new PrefixCache(capacity: 4, blockSize: 4, new LruPolicy());
@@ -143,7 +143,7 @@ public class SingleQueueCacheTests
     }
 
     [Fact]
-    public void FreshQueueHandsOutBlocksInIdOrderAndReusesPrefixes()
+    public void Fresh_queue_hands_out_blocks_in_id_order_and_reuses_prefixes()
     {
         var cache = new SingleQueueCache(capacity: 8, blockSize: 4);
 
@@ -158,7 +158,7 @@ public class SingleQueueCacheTests
     }
 
     [Fact]
-    public void RefusalChangesNothing()
+    public void Refusal_changes_nothing()
     {
         var cache = new SingleQueueCache(capacity: 3, blockSize: 4);
         cache.TryAdmit(1, [10, 11], 0);
@@ -172,7 +172,7 @@ public class SingleQueueCacheTests
 
     /// <summary>A reused kept block leaves the queue, so it can't also count as room for this request's misses.</summary>
     [Fact]
-    public void ReusedKeptBlockIsNotCountedAsRoom()
+    public void Reused_kept_block_is_not_counted_as_room()
     {
         var cache = new SingleQueueCache(capacity: 3, blockSize: 4);
         cache.TryAdmit(1, [10, 11], 0);
@@ -191,7 +191,7 @@ public class SingleQueueCacheTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public void WithoutEvictionsItMatchesPrefixCache(int seed)
+    public void Without_evictions_it_matches_PrefixCache(int seed)
     {
         var single = new SingleQueueCache(capacity: 10_000, blockSize: 4);
         var emptyFirst = new PrefixCache(capacity: 10_000, blockSize: 4, new LruPolicy());
@@ -217,7 +217,7 @@ public class SingleQueueCacheTests
     }
 
     [Fact]
-    public void MisuseThrows()
+    public void Misuse_throws()
     {
         var cache = new SingleQueueCache(capacity: 4, blockSize: 4);
         cache.TryAdmit(1, [10], 0);
@@ -232,7 +232,7 @@ public class SingleQueueCacheTests
     [InlineData(1, 6)]
     [InlineData(2, 12)]
     [InlineData(3, 30)]
-    public void MatchesThePlainQueue(int seed, int capacity)
+    public void Matches_the_plain_queue(int seed, int capacity)
     {
         var cache = new SingleQueueCache(capacity, blockSize: 4);
         var plain = new PlainQueue(capacity, blockSize: 4);
