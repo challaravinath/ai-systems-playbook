@@ -7,8 +7,10 @@ namespace KvCache.Sweep;
 /// Writes sweep rows out: a CSV with every count, for anyone who wants to check or plot the numbers, and a markdown
 /// page with one table per trace and the checks' failures and findings.
 /// <para>
-/// In the tables, "GPU hits" are blocks found on the GPU and "reused" adds the blocks loaded back from the CPU or disk
-/// tier. Both are shown as a share of the ceiling: the hits an infinite cache would get on the requests that ran.
+/// In the tables, shares are of the ceiling: the hits an infinite cache would get on the requests that ran. "GPU hits"
+/// are blocks found on the GPU; "GPU + CPU" adds the blocks loaded back from the CPU tier. Loads from disk are shown on
+/// their own and not added in: the disk tier has no limit, so nearly every evicted block can be found there, and
+/// counting it as reuse would make every tiered row look close to the ceiling.
 /// </para>
 /// </summary>
 public static class SweepReport
@@ -48,16 +50,15 @@ public static class SweepReport
         foreach (var trace in rows.GroupBy(r => r.Case.Trace))
         {
             sb.Append("## ").Append(trace.Key).Append("\n\n");
-            sb.Append("| GPU blocks | Window | Policy | CPU tier | GPU hits | of ceiling | Reused | of ceiling | Recomputed | Early releases | Skipped | Ceiling |\n");
-            sb.Append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+            sb.Append("| GPU blocks | Window | Policy | CPU tier | GPU hits | of ceiling | From CPU | GPU + CPU of ceiling | From disk | Recomputed | Early releases | Skipped | Ceiling |\n");
+            sb.Append("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
             var ordered = trace.OrderBy(r => r.Case.GpuBlocks).ThenBy(r => r.Case.Window)
                 .ThenBy(r => r.Case.CpuBlocks is null ? 0 : 1).ThenBy(r => r.Case.Policy);
             foreach (var r in ordered)
             {
-                long reused = r.GpuHits + r.LoadedFromCpu + r.LoadedFromDisk;
                 sb.Append(string.Create(Invariant,
                     $"| {r.Case.GpuBlocks} | {r.Case.Window} | {r.Case.Policy} | {(r.Case.CpuBlocks is { } cpu ? cpu.ToString(Invariant) : "off")} "
-                    + $"| {r.GpuHits} | {Percent(r.GpuHits, r.Ceiling)} | {reused} | {Percent(reused, r.Ceiling)} "
+                    + $"| {r.GpuHits} | {Percent(r.GpuHits, r.Ceiling)} | {r.LoadedFromCpu} | {Percent(r.GpuHits + r.LoadedFromCpu, r.Ceiling)} | {r.LoadedFromDisk} "
                     + $"| {r.Recomputed} | {r.EarlyReleases} | {r.Skipped} | {r.Ceiling} |\n"));
             }
             sb.Append('\n');

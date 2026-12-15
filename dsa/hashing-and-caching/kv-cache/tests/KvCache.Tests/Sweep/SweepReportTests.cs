@@ -53,7 +53,7 @@ public class SweepReportTests
     }
 
     [Fact]
-    public void Markdown_has_a_table_per_trace_with_reuse_against_the_ceiling()
+    public void Markdown_has_a_table_per_trace_with_gpu_and_cpu_reuse_against_the_ceiling_and_disk_apart()
     {
         var rows = new[]
         {
@@ -66,9 +66,9 @@ public class SweepReportTests
 
         Assert.Contains("## conv", md);
         Assert.Contains("## tool", md);
-        Assert.Contains("| 10 | 8 | Lru | off | 50 | 25.0% | 50 | 25.0% |", md);
-        Assert.Contains("| 10 | 8 | Lru | 40 | 50 | 25.0% | 100 | 50.0% |", md);
-        Assert.Contains("| 10 | 8 | Belady | off | 150 | 75.0% | 150 | 75.0% |", md);
+        Assert.Contains("| 10 | 8 | Lru | off | 50 | 25.0% | 0 | 25.0% | 0 | 7 |", md);
+        Assert.Contains("| 10 | 8 | Lru | 40 | 50 | 25.0% | 30 | 40.0% | 20 | 7 |", md);
+        Assert.Contains("| 10 | 8 | Belady | off | 150 | 75.0% | 0 | 75.0% | 0 | 7 |", md);
         Assert.True(md.IndexOf("## conv", StringComparison.Ordinal) < md.IndexOf("## tool", StringComparison.Ordinal));
     }
 
