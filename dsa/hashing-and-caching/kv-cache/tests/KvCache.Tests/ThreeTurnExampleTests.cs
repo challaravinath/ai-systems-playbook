@@ -4,7 +4,7 @@ using KvCache.Eviction;
 namespace KvCache.Tests;
 
 /// <summary>
-/// The three-turn example used in the README and the book. One session, blocks of 4 tokens.
+/// The three-turn example from the README. One session, blocks of 4 tokens.
 /// Each turn resends the whole conversation so far:
 /// turn 1 is 10 tokens, turn 2 is those 10 plus 6 more, turn 3 is those 16 plus 5 more.
 /// Only full blocks get keys, so the partly filled last block of each turn is private.
@@ -20,7 +20,7 @@ public class ThreeTurnExampleTests
     }
 
     [Fact]
-    public void EachTurnReusesEveryFullBlockOfTheTurnBefore()
+    public void Each_turn_reuses_every_full_block_of_the_turn_before()
     {
         var cache = new PrefixCache(capacity: 6, BlockSize, new LruPolicy());
 
@@ -49,7 +49,7 @@ public class ThreeTurnExampleTests
     /// block. Caching only full blocks costs at most one block's worth of tokens per turn.
     /// </summary>
     [Fact]
-    public void ThePartlyFilledBlockIsRecomputedNextTurn()
+    public void The_partly_filled_block_is_recomputed_next_turn()
     {
         var (k1, _) = Turn(10);
         var (k2, _) = Turn(16);
@@ -60,7 +60,7 @@ public class ThreeTurnExampleTests
 
     /// <summary>With 5 blocks turn 3 doesn't fit: its 4 hits are in use, it needs 2 more, and only 1 is empty.</summary>
     [Fact]
-    public void WithFiveBlocksTurnThreeIsRefused()
+    public void With_five_blocks_turn_three_is_refused()
     {
         var cache = new PrefixCache(capacity: 5, BlockSize, new LruPolicy());
         foreach (var (request, tokens) in new[] { (1L, 10), (2L, 16) })

@@ -24,7 +24,7 @@ public class PrefixBoundTests
     }
 
     [Fact]
-    public void Nothing_in_nothing_out()
+    public void No_requests_or_no_keys_give_no_hits()
     {
         Assert.Equal(0, PrefixBound.Hits([]));
         Assert.Equal(0, PrefixBound.Hits([Req()]));

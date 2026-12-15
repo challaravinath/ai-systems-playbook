@@ -5,7 +5,7 @@ namespace KvCache.Tests.Eviction;
 public class LruPolicyTests
 {
     [Fact]
-    public void EvictsTheBlockKeptLongestAgo()
+    public void Evicts_the_block_kept_longest_ago()
     {
         var lru = new LruPolicy();
         lru.OnKept(block: 5, key: 50);
@@ -20,7 +20,7 @@ public class LruPolicyTests
     }
 
     [Fact]
-    public void ReusedBlockLeavesTheQueue()
+    public void Reused_block_leaves_the_queue()
     {
         var lru = new LruPolicy();
         lru.OnKept(1, 10);
@@ -35,7 +35,7 @@ public class LruPolicyTests
     }
 
     [Fact]
-    public void BlockKeptAgainGoesToTheBack()
+    public void Block_kept_again_goes_to_the_back()
     {
         var lru = new LruPolicy();
         lru.OnKept(1, 10);
@@ -50,7 +50,7 @@ public class LruPolicyTests
     }
 
     [Fact]
-    public void NothingToEvictReturnsFalse()
+    public void Nothing_to_evict_returns_false()
     {
         var lru = new LruPolicy();
 
@@ -59,7 +59,7 @@ public class LruPolicyTests
     }
 
     [Fact]
-    public void AccessesDoNotChangeTheOrder()
+    public void Accesses_do_not_change_the_order()
     {
         var lru = new LruPolicy();
         lru.OnKept(1, 10);
@@ -72,7 +72,7 @@ public class LruPolicyTests
     }
 
     [Fact]
-    public void KeepingTwiceOrReusingAnUnknownBlockThrows()
+    public void Keeping_twice_or_reusing_an_unknown_block_throws()
     {
         var lru = new LruPolicy();
         lru.OnKept(1, 10);
@@ -85,7 +85,7 @@ public class LruPolicyTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public void MatchesAPlainListOnRandomOperations(int seed)
+    public void Matches_a_plain_list_on_random_operations(int seed)
     {
         var lru = new LruPolicy();
         var model = new List<int>();
