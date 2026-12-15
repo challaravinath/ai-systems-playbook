@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/experiments/">
+    <Project Path="experiments/KvCache.Experiments/KvCache.Experiments.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/KvCache/KvCache.csproj" />
   </Folder>
