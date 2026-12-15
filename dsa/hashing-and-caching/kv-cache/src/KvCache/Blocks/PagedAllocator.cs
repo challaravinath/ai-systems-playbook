@@ -14,12 +14,14 @@ public sealed class PagedAllocator
 
     public PagedAllocator(int capacity, int blockSize)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockSize);
         Pool = new BlockPool(capacity);
         BlockSize = blockSize;
     }
 
-    public BlockPool Pool { get; }
+    /// <summary>Internal: a caller changing reference counts here would break the allocator's own counts.</summary>
+    internal BlockPool Pool { get; }
 
     public int BlockSize { get; }
 
