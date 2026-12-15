@@ -21,6 +21,9 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
 
     public long Evictions { get; private set; }
 
+    /// <summary>Every evicted key, oldest eviction first.</summary>
+    public List<ulong> EvictedKeys { get; } = [];
+
     public int Kept => _cached.Count(e => e.Holders == 0);
 
     public int Used => _cached.Count + _privateSlots;
@@ -96,6 +99,7 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
         var oldest = _cached.Where(e => e.Holders == 0).MinBy(e => e.KeptAt)
             ?? throw new InvalidOperationException("no room");
         _cached.Remove(oldest);
+        EvictedKeys.Add(oldest.Key);
         Evictions++;
     }
 }
