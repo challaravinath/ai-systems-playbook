@@ -20,7 +20,7 @@ public interface IEvictionPolicy
     /// <summary>
     /// A request's full block with this key, in request order. Hit means it was served from the cache (in use
     /// or kept) as part of the request's matched prefix; every block after the first miss reports a miss.
-    /// Policies that learn from the access stream (ARC, the offline optimum) use this; LRU doesn't need it.
+    /// Policies that learn from the access stream (ARC, Belady) use this; LRU doesn't need it.
     /// </summary>
     void OnAccess(ulong key, bool hit);
 

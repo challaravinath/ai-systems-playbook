@@ -29,6 +29,26 @@ public class OptimalityTests
     }
 
     /// <summary>
+    /// Worked by hand, capacity 3: requests [1 5 3], [2 1 5], [1], keys not chained (1 follows 2 in the second
+    /// request, though it started the first). The second request misses at 2, so 1 and 5 sit behind a miss: their
+    /// cached copies can't be used, and the request's own blocks for them stay private while those copies are
+    /// cached. It needs all 3 blocks, so all three old blocks go, one at a time.
+    /// Belady drops 3 and 5 first (never used again) and keeps 1 (used next) until the end, so the request's block
+    /// for 1 stays private and the third request misses. ARC drops 1 first, so the request's block for 1 is cached
+    /// and the third request hits. Belady judges a key by when it is requested next, but on a prefix cache a key
+    /// behind a miss can't hit. With chained keys a key always follows the same parent, so this can't happen.
+    /// </summary>
+    [Fact]
+    public void With_unchained_keys_ARC_can_beat_Belady()
+    {
+        var workload = new[] { new ulong[] { 1, 5, 3 }, [2, 1, 5], [1] }.Select(k => new Replay.Request(k, 0)).ToList();
+
+        Assert.Equal(0, Replay.Hits(3, BlockSize, workload, new BeladyPolicy(Stream(workload))));
+        Assert.Equal(1, Replay.Hits(3, BlockSize, workload, new ArcPolicy(3)));
+        Assert.Equal(1, BestPossible.Search(3, BlockSize, workload).Hits);
+    }
+
+    /// <summary>
     /// One key per request and nothing shared is a plain page cache, where Belady's rule is the classic optimum.
     /// The expected count also comes from PlainBelady, a few lines on a list that don't go through PrefixCache,
     /// so a hit-counting bug in the cache would show here.

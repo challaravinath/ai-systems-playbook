@@ -12,9 +12,9 @@ namespace KvCache.Eviction;
 /// </para>
 /// <para>
 /// For a plain page cache this is the classic optimal rule, and the tests confirm it on small cases by brute
-/// force. With prefix lookups it may not be optimal: a key's next request only
-/// counts as a hit if every key before it in that request is cached too. Whether it can be beaten here is
-/// checked against a brute-force search in the tests.
+/// force. With prefix lookups it isn't always the best: a key's next request only counts as a hit if every key
+/// before it in that request is cached too. With chained keys it matched a brute-force search on every small case
+/// tried; with keys that aren't chained it can be beaten (OptimalityTests.With_unchained_keys_ARC_can_beat_Belady).
 /// </para>
 /// </summary>
 public sealed class BeladyPolicy : IEvictionPolicy

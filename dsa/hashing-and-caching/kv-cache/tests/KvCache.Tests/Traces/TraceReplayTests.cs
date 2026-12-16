@@ -182,11 +182,11 @@ public class TraceReplayTests
     [InlineData(2, 4, 10)]
     [InlineData(3, 8, 16)]
     [InlineData(4, 2, 30)]
-    public void No_policy_beats_Belady_and_Belady_does_not_beat_the_infinite_cache(int seed, int window, int capacity)
+    public void No_policy_beats_Belady_and_Belady_does_not_beat_the_ceiling(int seed, int window, int capacity)
     {
         var requests = TreeWorkload(seed, count: 400);
         var fitting = TraceReplay.Fitting(requests, capacity, BlockSize);
-        long bound = PrefixBound.Hits(fitting);
+        long ceiling = PrefixBound.Hits(fitting);
 
         long Hits(IBlockManager m)
         {
@@ -201,21 +201,21 @@ public class TraceReplayTests
         long arc = Hits(new PrefixCache(capacity, BlockSize, new ArcPolicy(capacity)));
         long tieredGpu = Hits(new TieredCache(capacity, BlockSize, new LruPolicy(), cpuCapacity: 4 * capacity));
 
-        Assert.True(belady <= bound, $"Belady {belady} > bound {bound}");
+        Assert.True(belady <= ceiling, $"Belady {belady} > ceiling {ceiling}");
         Assert.True(lru <= belady, $"LRU {lru} > Belady {belady}");
         Assert.True(arc <= belady, $"ARC {arc} > Belady {belady}");
         Assert.Equal(lru, tieredGpu);
-        Assert.True(lru < bound, "the GPU never ran short; the test needs a smaller GPU");
+        Assert.True(lru < ceiling, "the GPU never ran short; the test needs a smaller GPU");
     }
 
     [Theory]
     [InlineData(1, 1)]
     [InlineData(2, 8)]
-    public void With_room_for_everything_every_policy_reaches_the_infinite_cache(int seed, int window)
+    public void With_room_for_all_every_policy_reaches_the_ceiling(int seed, int window)
     {
         var requests = TreeWorkload(seed, count: 400);
         int capacity = requests.Sum(r => TraceReplay.BlocksNeeded(r, BlockSize));
-        long bound = PrefixBound.Hits(requests);
+        long ceiling = PrefixBound.Hits(requests);
 
         var managers = new IBlockManager[]
         {
@@ -228,15 +228,15 @@ public class TraceReplayTests
         {
             var counts = TraceReplay.Run(cache, requests, window);
             Assert.Equal(0, counts.Skipped);
-            Assert.Equal(bound, cache.Stats.HitBlocks);
+            Assert.Equal(ceiling, cache.Stats.HitBlocks);
             Assert.Equal(0, cache.Stats.Evictions);
         }
     }
 
     /// <summary>
     /// Keys that aren't chained, with repeats inside a request and keys cached behind a miss: the edge cases behind
-    /// "never refuses". Belady is not the best possible here (a reviewer saw LRU or ARC beat it in about 5% of such
-    /// seeds), so only the ceiling and the schedule are checked.
+    /// "never refuses". Belady can be beaten when keys aren't chained (OptimalityTests.With_unchained_keys_ARC_can_beat_Belady),
+    /// so only the ceiling and the schedule are checked.
     /// </summary>
     [Theory]
     [InlineData(1, 1, 6)]
@@ -251,7 +251,7 @@ public class TraceReplayTests
             return new TraceRequest(i, keys, rng.Next(0, 9), keys.Length * BlockSize);
         }).ToList();
         var fitting = TraceReplay.Fitting(requests, capacity, BlockSize);
-        long bound = PrefixBound.Hits(fitting);
+        long ceiling = PrefixBound.Hits(fitting);
         var belady = new BeladyPolicy(fitting.SelectMany(r => r.FullBlockKeys).ToList());
 
         var managers = new IBlockManager[]
@@ -266,9 +266,9 @@ public class TraceReplayTests
         {
             TraceReplay.Run(cache, requests, window);
             Assert.Equal(0, cache.Stats.Refused);
-            Assert.True(cache.Stats.HitBlocks <= bound, $"{cache.GetType().Name}: {cache.Stats.HitBlocks} > {bound}");
+            Assert.True(cache.Stats.HitBlocks <= ceiling, $"{cache.GetType().Name}: {cache.Stats.HitBlocks} > {ceiling}");
             if (cache is TieredCache tiered)
-                Assert.True(tiered.Stats.HitBlocks + tiered.Tiers.LoadedFromCpu + tiered.Tiers.LoadedFromDisk <= bound);
+                Assert.True(tiered.Stats.HitBlocks + tiered.Tiers.LoadedFromCpu + tiered.Tiers.LoadedFromDisk <= ceiling);
         }
         Assert.True(belady.Finished);
         Assert.True(requests.Any(r => r.FullBlockKeys.Distinct().Count() < r.FullBlockKeys.Count), "no repeated keys");
