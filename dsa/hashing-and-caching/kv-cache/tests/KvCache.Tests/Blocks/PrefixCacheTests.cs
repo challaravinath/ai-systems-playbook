@@ -25,7 +25,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void FirstRequestMissesEverything()
+    public void First_request_misses_everything()
     {
         var cache = Lru(8);
 
@@ -36,7 +36,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void SecondRequestReusesTheSharedPrefix()
+    public void Second_request_reuses_the_shared_prefix()
     {
         var cache = Lru(8);
         cache.TryAdmit(1, [10, 11, 12], 0);
@@ -50,7 +50,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void RequestsInFlightShareBlocks()
+    public void Requests_in_flight_share_blocks()
     {
         var cache = Lru(8);
         cache.TryAdmit(1, [10, 11], 0);
@@ -66,7 +66,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void LookupStopsAtTheFirstMiss()
+    public void Lookup_stops_at_the_first_miss()
     {
         var cache = Lru(8);
         cache.TryAdmit(1, [10, 11, 12], 0);
@@ -78,7 +78,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void ReleaseKeepsCachedBlocksAndEmptiesPrivateOnes()
+    public void Release_keeps_cached_blocks_and_empties_private_ones()
     {
         var cache = Lru(8);
         cache.TryAdmit(1, [10, 11], privateTokens: 5);
@@ -92,7 +92,7 @@ public class PrefixCacheTests
 
     /// <summary>vLLM frees a request's blocks last first, so LRU gives up its deepest block before its first.</summary>
     [Fact]
-    public void DeepestBlockIsEvictedFirst()
+    public void Deepest_block_is_evicted_first()
     {
         var cache = Lru(3);
         cache.TryAdmit(1, [10, 11, 12], 0);
@@ -107,7 +107,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void EmptyBlocksAreUsedBeforeAnyEviction()
+    public void Empty_blocks_are_used_before_any_eviction()
     {
         var cache = Lru(4);
         cache.TryAdmit(1, [10, 11], 0);
@@ -120,7 +120,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void RefusalChangesNothingAndTellsThePolicyNothing()
+    public void Refusal_changes_nothing_and_tells_the_policy_nothing()
     {
         var policy = new Recorder();
         var cache = new PrefixCache(3, 4, policy);
@@ -136,7 +136,7 @@ public class PrefixCacheTests
 
     /// <summary>A block this request reuses can't be evicted to make room for the same request.</summary>
     [Fact]
-    public void HitsAreNeverEvictedForTheirOwnRequest()
+    public void Hits_are_never_evicted_for_their_own_request()
     {
         var cache = Lru(3);
         cache.TryAdmit(1, [10, 11], 0);
@@ -150,7 +150,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void PolicyCallsFollowTheContract()
+    public void Policy_calls_follow_the_contract()
     {
         var policy = new Recorder();
         var cache = new PrefixCache(3, 4, policy);
@@ -193,7 +193,7 @@ public class PrefixCacheTests
     /// the copy is reachable and both blocks hit.
     /// </summary>
     [Fact]
-    public void CachedKeyBehindAMissStaysWhereItIs()
+    public void Cached_key_behind_a_miss_stays_where_it_is()
     {
         var cache = new PrefixCache(3, 4, new NewestFirst());
         cache.TryAdmit(1, [10, 11], 0);
@@ -219,7 +219,7 @@ public class PrefixCacheTests
     /// only as a cached key, just before evicting it.
     /// </summary>
     [Fact]
-    public void BehindAMissTheBlockStaysPrivateEvenIfItsOldCopyIsEvicted()
+    public void Behind_a_miss_the_block_stays_private_even_if_its_old_copy_is_evicted()
     {
         var cache = Lru(3);
         cache.TryAdmit(1, [1, 2], 0);
@@ -242,7 +242,7 @@ public class PrefixCacheTests
 
     /// <summary>A repeated key (only a hash collision makes one) is reused twice but counted once against capacity.</summary>
     [Fact]
-    public void RepeatedKeptKeyIsCountedOnce()
+    public void Repeated_kept_key_is_counted_once()
     {
         var cache = Lru(3);
         cache.TryAdmit(1, [10], 0);
@@ -257,7 +257,7 @@ public class PrefixCacheTests
     }
 
     [Fact]
-    public void MisuseThrows()
+    public void Misuse_throws()
     {
         var cache = Lru(4);
         cache.TryAdmit(1, [10], 0);
@@ -275,7 +275,7 @@ public class PrefixCacheTests
     [InlineData(1, 6)]
     [InlineData(2, 12)]
     [InlineData(3, 30)]
-    public void MatchesTheReferenceCache(int seed, int capacity)
+    public void Matches_the_reference_cache(int seed, int capacity)
     {
         var cache = Lru(capacity);
         var reference = new ReferenceCache(capacity, blockSize: 4);

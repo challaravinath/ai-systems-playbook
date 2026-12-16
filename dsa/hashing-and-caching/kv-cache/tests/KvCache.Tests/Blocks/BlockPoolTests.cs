@@ -5,7 +5,7 @@ namespace KvCache.Tests.Blocks;
 public class BlockPoolTests
 {
     [Fact]
-    public void NewPoolHasEveryBlockEmpty()
+    public void New_pool_has_every_block_empty()
     {
         var pool = new BlockPool(5);
 
@@ -18,11 +18,11 @@ public class BlockPoolTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public void CapacityMustBePositive(int capacity) =>
+    public void Capacity_must_be_positive(int capacity) =>
         Assert.Throws<ArgumentOutOfRangeException>(() => new BlockPool(capacity));
 
     [Fact]
-    public void FreshPoolHandsOutLowestIdFirst()
+    public void Fresh_pool_hands_out_lowest_id_first()
     {
         var pool = new BlockPool(3);
 
@@ -34,7 +34,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void TakeFailsOnceEveryBlockIsOut()
+    public void Take_fails_once_every_block_is_out()
     {
         var pool = new BlockPool(2);
         pool.TryTake(out _);
@@ -45,7 +45,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void TakenBlockHasOneHolder()
+    public void Taken_block_has_one_holder()
     {
         var pool = new BlockPool(2);
         pool.TryTake(out int block);
@@ -56,7 +56,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void SharingCountsEveryHolder()
+    public void Sharing_counts_every_holder()
     {
         var pool = new BlockPool(2);
         pool.TryTake(out int block);
@@ -71,7 +71,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void LastReleaseKeepsTheBlockInsteadOfEmptyingIt()
+    public void Last_release_keeps_the_block_instead_of_emptying_it()
     {
         var pool = new BlockPool(2);
         pool.TryTake(out int block);
@@ -85,7 +85,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void KeptBlockCanBeHeldAgain()
+    public void Kept_block_can_be_held_again()
     {
         var pool = new BlockPool(1);
         pool.TryTake(out int block);
@@ -99,7 +99,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void ReturnedBlockIsHandedOutAgain()
+    public void Returned_block_is_handed_out_again()
     {
         var pool = new BlockPool(1);
         pool.TryTake(out int block);
@@ -112,7 +112,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void BlockWithHoldersCannotBeReturned()
+    public void Block_with_holders_cannot_be_returned()
     {
         var pool = new BlockPool(1);
         pool.TryTake(out int block);
@@ -121,7 +121,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void EmptyBlockCannotBeReturnedTwice()
+    public void Empty_block_cannot_be_returned_twice()
     {
         var pool = new BlockPool(1);
         pool.TryTake(out int block);
@@ -133,7 +133,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void EmptyBlockCannotBeShared()
+    public void Empty_block_cannot_be_shared()
     {
         var pool = new BlockPool(1);
 
@@ -141,7 +141,7 @@ public class BlockPoolTests
     }
 
     [Fact]
-    public void ReleaseWithoutHoldersThrows()
+    public void Release_without_holders_throws()
     {
         var pool = new BlockPool(1);
         pool.TryTake(out int block);
@@ -154,7 +154,7 @@ public class BlockPoolTests
     [Theory]
     [InlineData(-1)]
     [InlineData(3)]
-    public void UnknownIdsAreRejected(int block)
+    public void Unknown_ids_are_rejected(int block)
     {
         var pool = new BlockPool(3);
 
@@ -172,7 +172,7 @@ public class BlockPoolTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    public void StatesAlwaysAddUpToCapacity(int seed)
+    public void States_always_add_up_to_capacity(int seed)
     {
         const int capacity = 8;
         var pool = new BlockPool(capacity);
