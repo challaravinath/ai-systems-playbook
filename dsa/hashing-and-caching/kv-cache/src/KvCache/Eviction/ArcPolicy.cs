@@ -2,7 +2,8 @@ namespace KvCache.Eviction;
 
 /// <summary>
 /// ARC, the Adaptive Replacement Cache of Megiddo and Modha (FAST 2003), following Figure 4 of the paper, over
-/// block keys. vLLM's CPU tier lists it as an option ("The host primary tier is a proper LRU/ARC cache").
+/// block keys. vLLM's tiered offloading names it for the CPU tier: "The host primary tier is a proper LRU/ARC cache"
+/// (vLLM blog, "Tiered KV Cache Offloading in vLLM", 2026-09-10, https://vllm.ai/blog/2026-09-10-tiered-kv-offloading).
 /// <para>
 /// Four LRU lists. T1 holds keys seen once recently and T2 keys seen at least twice; together they are the cached
 /// blocks, held or kept. B1 and B2 are ghosts: keys recently evicted from T1 and T2, with no block behind them.
@@ -24,8 +25,8 @@ namespace KvCache.Eviction;
 /// recent kept block, skipping blocks in use. If that list has none, it takes the other list's.</item>
 /// <item>Case IV's ghost deletions run when the key misses, before REPLACE, as in the figure. The bound
 /// |T1| + |B1| &lt;= c is checked again when the key joins its list, which drops the ghost of Case IV A's direct
-/// T1 eviction. In a cache with nothing in use this is Figure 4
-/// exactly; a test checks it step by step against a plain copy of the figure.</item>
+/// T1 eviction. In a cache with nothing in use this is Figure 4 exactly; a test checks it step by step against a
+/// plain copy of the figure.</item>
 /// </list>
 /// </para>
 /// </summary>

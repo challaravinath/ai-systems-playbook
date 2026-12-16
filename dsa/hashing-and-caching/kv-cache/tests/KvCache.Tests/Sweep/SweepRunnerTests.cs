@@ -12,7 +12,7 @@ public class SweepRunnerTests
     private const int BlockSize = 4;
 
     [Fact]
-    public void A_gpu_only_row_matches_a_replay_done_by_hand()
+    public void A_gpu_only_row_matches_a_direct_replay()
     {
         var requests = TraceReplayTests.TreeWorkload(seed: 1, count: 300);
         var row = SweepRunner.Run(requests, BlockSize, new SweepCase("tree", GpuBlocks: 12, Policy.Lru, Window: 4, CpuBlocks: null));
