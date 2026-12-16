@@ -115,4 +115,12 @@ public class MooncakeTraceTests
 
         Assert.Contains("line 2", error.Message);
     }
+
+    [Fact]
+    public void Bad_arguments_throw_at_the_call_not_on_the_first_read()
+    {
+        Assert.Throws<ArgumentNullException>(() => MooncakeTrace.Read((TextReader)null!));
+        Assert.Throws<ArgumentNullException>(() => MooncakeTrace.Read((string)null!));
+        Assert.Throws<FileNotFoundException>(() => MooncakeTrace.Read(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".jsonl")));
+    }
 }

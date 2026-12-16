@@ -5,8 +5,8 @@ namespace KvCache.Blocks;
 /// with its own tokens. So block i of two requests gets the same key only if their first (i + 1) * blockSize
 /// tokens match, and one lookup per block finds the longest cached prefix.
 /// The hash is 64-bit FNV-1a: fixed across runs and machines, which the experiments rely on. Unlike a
-/// cryptographic hash it can collide, and a collision would hand one request another's KV. Production engines
-/// can use a cryptographic hash for exactly that reason.
+/// cryptographic hash it can collide, and a collision would hand one request another's KV. A cache shared by
+/// users who don't trust each other needs a hash that can't be made to collide on purpose.
 /// </summary>
 public static class BlockHash
 {
