@@ -10,6 +10,9 @@ namespace KvCache.Eviction;
 /// <item>For a hit on a kept block, OnAccess comes before OnReused.</item>
 /// <item>OnKept is called only for keys that OnAccess has already reported.</item>
 /// <item>TryEvict is called only when the pool has no empty block.</item>
+/// <item>Under <see cref="KvCache.Blocks.IGrowableBlockManager"/> a key is reported when its block is taken, so the
+/// keys of requests that grow side by side interleave, and keys a request never took a block for are never
+/// reported.</item>
 /// </list>
 /// </summary>
 public interface IEvictionPolicy

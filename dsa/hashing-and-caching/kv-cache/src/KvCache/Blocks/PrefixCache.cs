@@ -17,10 +17,12 @@ namespace KvCache.Blocks;
 /// queue, so it can evict a cached block while an empty one waits; this class doesn't.</item>
 /// <item>On release, blocks are handed to the policy last block first, as vLLM frees them, so under LRU a
 /// request's deepest block goes first and its first block last.</item>
+/// <item>A request can also start with only part of its blocks and grow later (<see cref="IGrowableBlockManager"/>).
+/// <see cref="TryAdmit"/> is a start that takes every block at once.</item>
 /// </list>
 /// </para>
 /// </summary>
-public sealed class PrefixCache : IBlockManager
+public sealed class PrefixCache : IGrowableBlockManager
 {
     private readonly BlockPool _pool;
     private readonly IEvictionPolicy _policy;
@@ -52,14 +54,51 @@ public sealed class PrefixCache : IBlockManager
 
     public bool Contains(ulong key) => _blockOf.ContainsKey(key);
 
+    /// <inheritdoc cref="IGrowableBlockManager.AvailableBlocks"/>
+    public int AvailableBlocks => _pool.EmptyCount + _policy.Count;
+
     public Admission? TryAdmit(long request, IReadOnlyList<ulong> fullBlockKeys, int privateTokens)
     {
         ArgumentNullException.ThrowIfNull(fullBlockKeys);
         ArgumentOutOfRangeException.ThrowIfNegative(privateTokens);
+        long privateBlocks = ((long)privateTokens + BlockSize - 1) / BlockSize;
+        // Every block at once, the misses and then the private blocks.
+        return Start(request, fullBlockKeys, hits => fullBlockKeys.Count - hits + privateBlocks);
+    }
+
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks)
+    {
+        ArgumentNullException.ThrowIfNull(promptKeys);
+        ArgumentOutOfRangeException.ThrowIfNegative(firstBlocks);
+        return Start(request, promptKeys, _ => firstBlocks);
+    }
+
+    public bool TryGrow(long request, int blocks)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(blocks);
+        if (!_requests.TryGetValue(request, out var holding))
+            throw new KeyNotFoundException($"Request {request} isn't admitted.");
+        // The request's own blocks are held, so none of them is among the evictable ones.
+        if (blocks > AvailableBlocks)
+            return false;
+
+        var (misses, privateBlocks, evictions) = TakeNext(holding, blocks);
+        _stats = _stats with
+        {
+            MissBlocks = _stats.MissBlocks + misses,
+            PrivateBlocks = _stats.PrivateBlocks + privateBlocks,
+            Evictions = _stats.Evictions + evictions,
+            PeakHeld = Math.Max(_stats.PeakHeld, _pool.HeldCount),
+        };
+        return true;
+    }
+
+    private Admission? Start(long request, IReadOnlyList<ulong> fullBlockKeys, Func<int, long> newBlocksFor)
+    {
         if (_requests.ContainsKey(request))
             throw new InvalidOperationException($"Request {request} is already admitted.");
 
-        // Plan first, change nothing: how long is the cached prefix, and can the rest be found?
+        // Plan first, change nothing: how long is the cached prefix, and can the new blocks be found?
         // A kept block reused here stops being evictable. Count each such block once, even if its key repeats
         // (with chained keys only a hash collision can repeat one).
         int hits = 0;
@@ -71,9 +110,7 @@ public sealed class PrefixCache : IBlockManager
             hits++;
         }
 
-        int misses = fullBlockKeys.Count - hits;
-        int privateBlocks = (int)(((long)privateTokens + BlockSize - 1) / BlockSize);
-        long needed = (long)misses + privateBlocks;
+        long needed = newBlocksFor(hits);
         long available = _pool.EmptyCount + (_policy.Count - keptHits.Count);
         if (needed > available)
         {
@@ -82,7 +119,7 @@ public sealed class PrefixCache : IBlockManager
         }
 
         // Commit. Hits are taken first, so the evictions below can never take a block this request reuses.
-        var holding = new Holding(fullBlockKeys.Count + privateBlocks);
+        var holding = new Holding(fullBlockKeys.Skip(hits));
         for (int i = 0; i < hits; i++)
         {
             ulong key = fullBlockKeys[i];
@@ -95,10 +132,34 @@ public sealed class PrefixCache : IBlockManager
             holding.Cached.Add(block);
         }
 
-        int evictions = 0;
-        for (int i = hits; i < fullBlockKeys.Count; i++)
+        var (misses, privateBlocks, evictions) = TakeNext(holding, (int)needed);
+        _requests.Add(request, holding);
+        _stats = _stats with
         {
-            ulong key = fullBlockKeys[i];
+            Admitted = _stats.Admitted + 1,
+            BlocksLookedUp = _stats.BlocksLookedUp + fullBlockKeys.Count,
+            HitBlocks = _stats.HitBlocks + hits,
+            MissBlocks = _stats.MissBlocks + misses,
+            PrivateBlocks = _stats.PrivateBlocks + privateBlocks,
+            Evictions = _stats.Evictions + evictions,
+            PeakHeld = Math.Max(_stats.PeakHeld, _pool.HeldCount),
+        };
+        return new Admission(hits, misses, privateBlocks);
+    }
+
+    /// <summary>Takes the request's next blocks, one per remaining prompt key in order, then private ones.</summary>
+    private (int Misses, int Private, int Evictions) TakeNext(Holding holding, int count)
+    {
+        int misses = 0, privateBlocks = 0, evictions = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (!holding.KeysLeft.TryDequeue(out ulong key))
+            {
+                holding.Private.Add(TakeBlock(ref evictions));
+                privateBlocks++;
+                continue;
+            }
+
             // Decided before taking the block: the eviction below may take the old copy of this very key.
             bool cachedAlready = _blockOf.ContainsKey(key);
             _policy.OnAccess(key, hit: false);
@@ -113,23 +174,9 @@ public sealed class PrefixCache : IBlockManager
             {
                 holding.Private.Add(block);
             }
+            misses++;
         }
-
-        for (int i = 0; i < privateBlocks; i++)
-            holding.Private.Add(TakeBlock(ref evictions));
-
-        _requests.Add(request, holding);
-        _stats = _stats with
-        {
-            Admitted = _stats.Admitted + 1,
-            BlocksLookedUp = _stats.BlocksLookedUp + fullBlockKeys.Count,
-            HitBlocks = _stats.HitBlocks + hits,
-            MissBlocks = _stats.MissBlocks + misses,
-            PrivateBlocks = _stats.PrivateBlocks + privateBlocks,
-            Evictions = _stats.Evictions + evictions,
-            PeakHeld = Math.Max(_stats.PeakHeld, _pool.HeldCount),
-        };
-        return new Admission(hits, misses, privateBlocks);
+        return (misses, privateBlocks, evictions);
     }
 
     public void Release(long request)
@@ -167,9 +214,12 @@ public sealed class PrefixCache : IBlockManager
         return block;
     }
 
-    private sealed class Holding(int capacity)
+    private sealed class Holding(IEnumerable<ulong> keysLeft)
     {
-        public List<int> Cached { get; } = new(capacity);
+        public List<int> Cached { get; } = [];
         public List<int> Private { get; } = [];
+
+        /// <summary>Prompt keys after the cached prefix that have no block yet.</summary>
+        public Queue<ulong> KeysLeft { get; } = new(keysLeft);
     }
 }
