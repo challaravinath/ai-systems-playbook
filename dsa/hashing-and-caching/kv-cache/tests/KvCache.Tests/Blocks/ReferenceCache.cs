@@ -4,6 +4,9 @@ namespace KvCache.Tests.Blocks;
 /// The answer key for PrefixCache under LRU: the same rules written as plainly as possible, with lists and
 /// linear scans, no block ids and no shared code. Slow, but each rule is one obvious line.
 /// It counts block slots instead of tracking blocks: a cached entry is one slot, a private block is one slot.
+/// TryStart and TryGrow are the step-by-step path. A start takes the cached prefix and some new blocks, a grow
+/// takes more, each new block going to the next prompt key and then to private use. Their totals are kept for
+/// the tests to compare.
 /// </summary>
 internal sealed class ReferenceCache(int capacity, int blockSize)
 {
@@ -15,11 +18,23 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
     }
 
     private readonly List<Entry> _cached = [];
-    private readonly Dictionary<long, (List<Entry> Cached, int Private)> _requests = [];
+    private sealed class Running
+    {
+        public List<Entry> Cached = [];
+        public int Private;
+        public List<ulong> KeysLeft = [];
+    }
+
+    private readonly Dictionary<long, Running> _requests = [];
     private long _clock;
     private int _privateSlots;
 
     public long Evictions { get; private set; }
+
+    /// <summary>Totals on the step-by-step path only.</summary>
+    public long StartedMisses { get; private set; }
+    public long StartedPrivate { get; private set; }
+    public int PeakHeld { get; private set; }
 
     /// <summary>Every evicted key, oldest eviction first.</summary>
     public List<ulong> EvictedKeys { get; } = [];
@@ -70,15 +85,83 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
             _privateSlots++;
         }
 
-        _requests.Add(request, (mine, privateBlocks + extraPrivate));
+        _requests.Add(request, new Running { Cached = mine, Private = privateBlocks + extraPrivate });
         return (hits, keys.Count - hits, privateBlocks);
+    }
+
+    public (int Hits, int Misses, int Private)? TryStart(long request, IReadOnlyList<ulong> keys, int firstBlocks)
+    {
+        int hits = 0;
+        while (hits < keys.Count && _cached.Any(e => e.Key == keys[hits]))
+            hits++;
+
+        int keptHits = keys.Take(hits).Distinct().Count(k => _cached.Single(e => e.Key == k).Holders == 0);
+        int free = capacity - Used + (Kept - keptHits);
+        if (firstBlocks > free)
+            return null;
+
+        var running = new Running { KeysLeft = keys.Skip(hits).ToList() };
+        foreach (ulong key in keys.Take(hits))
+        {
+            var entry = _cached.Single(e => e.Key == key);
+            entry.Holders++;
+            running.Cached.Add(entry);
+        }
+
+        var (misses, privateBlocks) = Take(running, firstBlocks);
+        _requests.Add(request, running);
+        return (hits, misses, privateBlocks);
+    }
+
+    public bool TryGrow(long request, int blocks)
+    {
+        if (blocks > capacity - Used + Kept)
+            return false;
+        Take(_requests[request], blocks);
+        return true;
+    }
+
+    private (int Misses, int Private) Take(Running running, int blocks)
+    {
+        int misses = 0, privateBlocks = 0;
+        for (int i = 0; i < blocks; i++)
+        {
+            if (running.KeysLeft.Count == 0)
+            {
+                MakeRoom();
+                _privateSlots++;
+                running.Private++;
+                privateBlocks++;
+                continue;
+            }
+
+            ulong key = running.KeysLeft[0];
+            running.KeysLeft.RemoveAt(0);
+            misses++;
+            var existing = _cached.SingleOrDefault(e => e.Key == key);
+            MakeRoom();
+            if (existing is not null)
+            {
+                _privateSlots++;
+                running.Private++;
+                continue;
+            }
+            var entry = new Entry { Key = key, Holders = 1 };
+            _cached.Add(entry);
+            running.Cached.Add(entry);
+        }
+        StartedMisses += misses;
+        StartedPrivate += privateBlocks;
+        PeakHeld = Math.Max(PeakHeld, Used - Kept);
+        return (misses, privateBlocks);
     }
 
     public void Release(long request)
     {
-        var (mine, privateCount) = _requests[request];
+        var running = _requests[request];
+        var mine = running.Cached;
         _requests.Remove(request);
-        _privateSlots -= privateCount;
+        _privateSlots -= running.Private;
         for (int i = mine.Count - 1; i >= 0; i--)
         {
             mine[i].Holders--;
