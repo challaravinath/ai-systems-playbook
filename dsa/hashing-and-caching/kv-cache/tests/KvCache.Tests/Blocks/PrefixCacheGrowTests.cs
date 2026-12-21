@@ -135,6 +135,23 @@ public class PrefixCacheGrowTests
     }
 
     [Fact]
+    public void Lookup_finds_the_cached_prefix_and_changes_nothing()
+    {
+        var policy = new CountingPolicy();
+        var cache = new PrefixCache(8, 4, policy);
+        cache.TryAdmit(0, [1, 2, 3], 0);
+        cache.Release(0);
+        var before = (cache.Stats, policy.Calls, cache.Blocks);
+
+        Assert.Equal(new PrefixLookup(2, 0), cache.Lookup([1, 2, 9, 3]));
+        Assert.Equal(new PrefixLookup(0, 0), cache.Lookup([9, 1]));
+        Assert.Equal(new PrefixLookup(0, 0), cache.Lookup([]));
+
+        Assert.Equal(before, (cache.Stats, policy.Calls, cache.Blocks));
+        Assert.Throws<ArgumentNullException>(() => cache.Lookup(null!));
+    }
+
+    [Fact]
     public void Misuse_throws()
     {
         var cache = Lru(4);

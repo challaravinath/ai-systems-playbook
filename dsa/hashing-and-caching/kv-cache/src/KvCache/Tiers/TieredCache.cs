@@ -33,16 +33,23 @@ namespace KvCache.Tiers;
 /// </list>
 /// </para>
 /// <para>
+/// A request can also start with part of its blocks and grow (<see cref="IGrowableBlockManager"/>). Lower-tier
+/// copies are loaded only for the blocks taken at the start, the same lookup as an admission. A key reached
+/// later by a grow is computed, and its lower-tier copy is dropped. <see cref="TryAdmit"/> is a start that
+/// takes every block at once.
+/// </para>
+/// <para>
 /// Belady is refused here. It is the yardstick for the GPU alone; with a second chance in a lower tier, the best
 /// GPU eviction depends on what that tier holds, so it would no longer be a fair yardstick.
 /// </para>
 /// </summary>
-public sealed class TieredCache : IBlockManager
+public sealed class TieredCache : IGrowableBlockManager
 {
     private readonly PrefixCache _gpu;
     private readonly Demoting _policy;
     private readonly LruKeySet _cpu;
     private readonly HashSet<ulong> _disk = [];
+    private readonly Dictionary<long, Queue<ulong>> _keysLeft = [];
     private TierStats _tiers = new();
 
     public TieredCache(int gpuCapacity, int blockSize, IEvictionPolicy policy, int cpuCapacity)
@@ -74,47 +81,136 @@ public sealed class TieredCache : IBlockManager
 
     public bool OnDisk(ulong key) => _disk.Contains(key);
 
+    public int AvailableBlocks => _gpu.AvailableBlocks;
+
+    /// <inheritdoc/>
+    public PrefixLookup Lookup(IReadOnlyList<ulong> promptKeys)
+    {
+        int gpuHits = _gpu.Lookup(promptKeys).OnGpu;
+        var (loadable, _) = LowerTierRun(promptKeys, gpuHits);
+        return new PrefixLookup(gpuHits, loadable.Count);
+    }
+
     public Admission? TryAdmit(long request, IReadOnlyList<ulong> fullBlockKeys, int privateTokens)
     {
         ArgumentNullException.ThrowIfNull(fullBlockKeys);
+        return Start(request, fullBlockKeys, () => _gpu.TryAdmit(request, fullBlockKeys, privateTokens));
+    }
 
-        int gpuHits = 0;
-        while (gpuHits < fullBlockKeys.Count && _gpu.Contains(fullBlockKeys[gpuHits]))
-            gpuHits++;
+    /// <inheritdoc/>
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks)
+    {
+        ArgumentNullException.ThrowIfNull(promptKeys);
+        return Start(request, promptKeys, () => _gpu.TryStart(request, promptKeys, firstBlocks));
+    }
 
-        // Where the lower-tier lookup stops, and how many of the keys before that come from each tier.
-        var loaded = new HashSet<ulong>();
-        long fromCpu = 0, fromDisk = 0;
-        for (int i = gpuHits; i < fullBlockKeys.Count; i++)
+    /// <inheritdoc/>
+    public bool TryGrow(long request, int blocks)
+    {
+        if (!_gpu.TryGrow(request, blocks))
+            return false;
+
+        // The GPU gave the prompt's next keys their blocks first. Each is computed; its lower copy is dropped.
+        var keysLeft = _keysLeft.GetValueOrDefault(request);
+        var taken = new List<ulong>();
+        while (taken.Count < blocks && keysLeft is { Count: > 0 })
+            taken.Add(keysLeft.Dequeue());
+
+        long dropped = DropCopies(taken, loaded: []);
+        var (toCpu, toDisk, droppedEvicted) = MoveEvictedDown();
+        _tiers = _tiers with
         {
-            ulong key = fullBlockKeys[i];
-            if (loaded.Contains(key))
-                break;
-            if (_cpu.Contains(key))
-                fromCpu++;
-            else if (_disk.Contains(key))
-                fromDisk++;
-            else
-                break;
-            loaded.Add(key);
-        }
+            Recomputed = _tiers.Recomputed + taken.Count,
+            MovedToCpu = _tiers.MovedToCpu + toCpu,
+            MovedToDisk = _tiers.MovedToDisk + toDisk,
+            CopiesDropped = _tiers.CopiesDropped + dropped + droppedEvicted,
+        };
+        return true;
+    }
 
-        var admission = _gpu.TryAdmit(request, fullBlockKeys, privateTokens);
-        if (admission is not { } got)
+    public void Release(long request)
+    {
+        _gpu.Release(request);
+        _keysLeft.Remove(request);
+    }
+
+    private Admission? Start(long request, IReadOnlyList<ulong> keys, Func<Admission?> startOnGpu)
+    {
+        int gpuHits = _gpu.Lookup(keys).OnGpu;
+        var (run, runFromCpu) = LowerTierRun(keys, gpuHits);
+
+        if (startOnGpu() is not { } got)
             return null;
 
-        // Every miss key leaves the lower tiers: moved up if loaded, a dropped copy if not. Each one is on the GPU
-        // now, or was on the GPU before this admission evicted it; either way the GPU is its only tier.
-        long dropped = 0;
-        for (int i = gpuHits; i < fullBlockKeys.Count; i++)
+        // The GPU gave a block to the first MissBlocks keys after its hits. Of those, the ones in the lower-tier
+        // run are loaded; the run is a prefix of those keys, so it is cut at the same point.
+        int taken = got.MissBlocks;
+        int loadedCount = Math.Min(run.Count, taken);
+        long fromCpu = run.Take(loadedCount).Count(runFromCpu.Contains);
+        long fromDisk = loadedCount - fromCpu;
+        var loaded = run.Take(loadedCount).ToHashSet();
+
+        long dropped = DropCopies(keys.Skip(gpuHits).Take(taken), loaded);
+        var (toCpu, toDisk, droppedEvicted) = MoveEvictedDown();
+        if (gpuHits + taken < keys.Count)
+            _keysLeft[request] = new Queue<ulong>(keys.Skip(gpuHits + taken));
+
+        _tiers = _tiers with
         {
-            ulong key = fullBlockKeys[i];
+            LoadedFromCpu = _tiers.LoadedFromCpu + fromCpu,
+            LoadedFromDisk = _tiers.LoadedFromDisk + fromDisk,
+            Recomputed = _tiers.Recomputed + taken - loadedCount,
+            MovedToCpu = _tiers.MovedToCpu + toCpu,
+            MovedToDisk = _tiers.MovedToDisk + toDisk,
+            CopiesDropped = _tiers.CopiesDropped + dropped + droppedEvicted,
+        };
+        return got;
+    }
+
+    /// <summary>
+    /// Where the lower-tier lookup goes after the GPU's hits. It goes on through the keys found in CPU or disk and
+    /// stops at the first key found in neither, or at a repeat. Returns the keys in order and which are on the CPU.
+    /// </summary>
+    private (List<ulong> Run, HashSet<ulong> OnCpu) LowerTierRun(IReadOnlyList<ulong> keys, int gpuHits)
+    {
+        var run = new List<ulong>();
+        var seen = new HashSet<ulong>();
+        var onCpu = new HashSet<ulong>();
+        for (int i = gpuHits; i < keys.Count; i++)
+        {
+            ulong key = keys[i];
+            if (seen.Contains(key))
+                break;
+            if (_cpu.Contains(key))
+                onCpu.Add(key);
+            else if (!_disk.Contains(key))
+                break;
+            seen.Add(key);
+            run.Add(key);
+        }
+        return (run, onCpu);
+    }
+
+    /// <summary>
+    /// Every key that just got a GPU block leaves the lower tiers: moved up if loaded, a dropped copy if not. Each
+    /// one is on the GPU now, or was before this call evicted it; either way the GPU is its only tier.
+    /// </summary>
+    private long DropCopies(IEnumerable<ulong> taken, HashSet<ulong> loaded)
+    {
+        long dropped = 0;
+        foreach (ulong key in taken)
+        {
             bool removed = _cpu.Remove(key) || _disk.Remove(key);
             if (removed && !loaded.Contains(key))
                 dropped++;
         }
+        return dropped;
+    }
 
-        long toCpu = 0, toDisk = 0;
+    /// <summary>The GPU's evictions in this call move down, oldest first. A key the GPU holds again is dropped.</summary>
+    private (long ToCpu, long ToDisk, long Dropped) MoveEvictedDown()
+    {
+        long toCpu = 0, toDisk = 0, dropped = 0;
         foreach (ulong key in _policy.TakeEvicted())
         {
             if (_gpu.Contains(key))
@@ -132,23 +228,11 @@ public sealed class TieredCache : IBlockManager
                 toDisk++;
             }
         }
-
-        _tiers = _tiers with
-        {
-            LoadedFromCpu = _tiers.LoadedFromCpu + fromCpu,
-            LoadedFromDisk = _tiers.LoadedFromDisk + fromDisk,
-            Recomputed = _tiers.Recomputed + got.MissBlocks - (fromCpu + fromDisk),
-            MovedToCpu = _tiers.MovedToCpu + toCpu,
-            MovedToDisk = _tiers.MovedToDisk + toDisk,
-            CopiesDropped = _tiers.CopiesDropped + dropped,
-        };
-        return got;
+        return (toCpu, toDisk, dropped);
     }
 
-    public void Release(long request) => _gpu.Release(request);
-
     // Passes every call through to the GPU's policy and notes each key it evicts, so the evicted keys can move
-    // down once the admission is done.
+    // down once the call is done.
     private sealed class Demoting(IEvictionPolicy inner) : IEvictionPolicy
     {
         private readonly List<ulong> _evicted = [];
