@@ -57,6 +57,17 @@ public sealed class PrefixCache : IGrowableBlockManager
     /// <inheritdoc cref="IGrowableBlockManager.AvailableBlocks"/>
     public int AvailableBlocks => _pool.EmptyCount + _policy.Count;
 
+    /// <inheritdoc/>
+    /// <remarks>With no tier below, nothing is loadable.</remarks>
+    public PrefixLookup Lookup(IReadOnlyList<ulong> promptKeys)
+    {
+        ArgumentNullException.ThrowIfNull(promptKeys);
+        int hits = 0;
+        while (hits < promptKeys.Count && _blockOf.ContainsKey(promptKeys[hits]))
+            hits++;
+        return new PrefixLookup(hits, 0);
+    }
+
     public Admission? TryAdmit(long request, IReadOnlyList<ulong> fullBlockKeys, int privateTokens)
     {
         ArgumentNullException.ThrowIfNull(fullBlockKeys);
