@@ -6,7 +6,7 @@ namespace KvCache.Tests.Sweep;
 
 public class SweepGridTests
 {
-    private static TraceRequest Req(int privateTokens, params ulong[] keys) => new(0, keys, privateTokens, keys.Length * 4);
+    private static TraceRequest Req(int privateTokens, params ulong[] keys) => new(0, keys, privateTokens, keys.Length * 4, privateTokens);
 
     // 200 distinct keys over 100 requests, with every key used twice.
     private static List<TraceRequest> TwoHundredKeys() =>

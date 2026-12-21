@@ -17,6 +17,18 @@ public class MooncakeTraceTests
         Assert.Equal([0UL, 1UL], r.FullBlockKeys);
         Assert.Equal(76 + 7, r.PrivateTokens);
         Assert.Equal(1100, r.InputTokens);
+        Assert.Equal(7, r.OutputTokens);
+    }
+
+    [Fact]
+    public void The_output_is_kept_apart_from_the_partly_filled_prompt_block()
+    {
+        // Private tokens mix the prompt's last 100 tokens with no output tokens. A scheduler needs them apart.
+        var r = Assert.Single(Read("""{"timestamp": 0, "input_length": 612, "output_length": 0, "hash_ids": [1, 2]}"""));
+
+        Assert.Equal(100, r.PrivateTokens);
+        Assert.Equal(0, r.OutputTokens);
+        Assert.Equal(r.PrivateTokens - r.OutputTokens, r.InputTokens - r.FullBlockKeys.Count * MooncakeTrace.BlockSize);
     }
 
     [Fact]
@@ -26,6 +38,7 @@ public class MooncakeTraceTests
 
         Assert.Equal([4UL, 9UL], r.FullBlockKeys);
         Assert.Equal(3, r.PrivateTokens);
+        Assert.Equal(3, r.OutputTokens);
     }
 
     [Fact]
@@ -35,6 +48,7 @@ public class MooncakeTraceTests
 
         Assert.Empty(r.FullBlockKeys);
         Assert.Equal(120, r.PrivateTokens);
+        Assert.Equal(20, r.OutputTokens);
     }
 
     [Fact]
@@ -59,6 +73,7 @@ public class MooncakeTraceTests
 
         Assert.Empty(r.FullBlockKeys);
         Assert.Equal(9, r.PrivateTokens);
+        Assert.Equal(9, r.OutputTokens);
     }
 
     [Fact]
@@ -79,7 +94,7 @@ public class MooncakeTraceTests
 
             var r = Assert.Single(MooncakeTrace.Read(path));
 
-            Assert.Equal((7L, 1, 88 + 2), (r.TimestampMs, r.FullBlockKeys.Count, r.PrivateTokens));
+            Assert.Equal((7L, 1, 88 + 2, 2), (r.TimestampMs, r.FullBlockKeys.Count, r.PrivateTokens, r.OutputTokens));
         }
         finally
         {

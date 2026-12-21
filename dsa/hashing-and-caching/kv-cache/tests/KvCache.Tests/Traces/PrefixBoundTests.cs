@@ -4,7 +4,7 @@ namespace KvCache.Tests.Traces;
 
 public class PrefixBoundTests
 {
-    private static TraceRequest Req(params ulong[] keys) => new(0, keys, 0, keys.Length * 512);
+    private static TraceRequest Req(params ulong[] keys) => new(0, keys, 0, keys.Length * 512, 0);
 
     [Fact]
     public void Counts_the_leading_keys_seen_in_any_earlier_request()

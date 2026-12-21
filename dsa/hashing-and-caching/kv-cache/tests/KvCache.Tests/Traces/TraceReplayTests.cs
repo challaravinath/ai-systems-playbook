@@ -9,7 +9,7 @@ public class TraceReplayTests
 {
     private const int BlockSize = 4;
 
-    private static TraceRequest Req(int privateTokens, params ulong[] keys) => new(0, keys, privateTokens, keys.Length * BlockSize);
+    private static TraceRequest Req(int privateTokens, params ulong[] keys) => new(0, keys, privateTokens, keys.Length * BlockSize, privateTokens);
 
     // Passes every call to a real PrefixCache and writes down admissions and releases in order.
     private sealed class Logged(int capacity, IEvictionPolicy policy) : IBlockManager
@@ -248,7 +248,8 @@ public class TraceReplayTests
         var requests = Enumerable.Range(0, 600).Select(i =>
         {
             var keys = Enumerable.Range(0, 1 + rng.Next(5)).Select(_ => (ulong)rng.Next(12)).ToArray();
-            return new TraceRequest(i, keys, rng.Next(0, 9), keys.Length * BlockSize);
+            int output = rng.Next(0, 9);
+            return new TraceRequest(i, keys, output, keys.Length * BlockSize, output);
         }).ToList();
         var fitting = TraceReplay.Fitting(requests, capacity, BlockSize);
         long ceiling = PrefixBound.Hits(fitting);
@@ -302,7 +303,8 @@ public class TraceReplayTests
                     ids[edge] = id = (ulong)ids.Count + 1;
                 keys[d] = parent = id;
             }
-            requests.Add(new TraceRequest(i, keys, rng.Next(0, 9), depth * BlockSize));
+            int output = rng.Next(0, 9);
+            requests.Add(new TraceRequest(i, keys, output, depth * BlockSize, output));
         }
         return requests;
     }

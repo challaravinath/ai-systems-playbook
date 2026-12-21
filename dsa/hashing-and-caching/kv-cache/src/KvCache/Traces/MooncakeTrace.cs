@@ -78,7 +78,7 @@ public static class MooncakeTrace
 
             int full = input / BlockSize;
             var keys = ids.Take(full).Select(id => (ulong)id).ToArray();
-            return new TraceRequest(timestamp, keys, checked(input - full * BlockSize + output), input);
+            return new TraceRequest(timestamp, keys, checked(input - full * BlockSize + output), input, output);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
         {
