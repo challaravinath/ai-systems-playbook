@@ -80,17 +80,8 @@ public sealed class PrefixCache : IGrowableBlockManager
         return Start(request, fullBlockKeys, int.MaxValue, hits => fullBlockKeys.Count - hits + privateBlocks);
     }
 
-    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks) =>
-        TryStart(request, promptKeys, firstBlocks, int.MaxValue);
-
-    /// <summary>
-    /// As <see cref="TryStart(long, IReadOnlyList{ulong}, int)"/>, but reuses at most <paramref name="maxReused"/>
-    /// leading cached blocks. vLLM caches a block once all its tokens are scheduled, so a block a running request
-    /// has scheduled only part of can't be reused yet. A scheduler passes the index of the first such block here.
-    /// The keys after the limit are taken as new blocks, and a key cached already gets a private copy, as any grow
-    /// does.
-    /// </summary>
-    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks, int maxReused)
+    /// <inheritdoc/>
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks, int maxReused = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(promptKeys);
         ArgumentOutOfRangeException.ThrowIfNegative(firstBlocks);

@@ -37,8 +37,15 @@ public interface IGrowableBlockManager : IBlockManager
     /// and a refusal counts in <see cref="CacheStats.Refused"/>. The key list is copied.
     /// To load every block a lower tier holds, pass at least <see cref="PrefixLookup.Loadable"/> from
     /// <see cref="Lookup"/>. Loadable blocks left out now are computed later, when a grow reaches them.
+    /// <para>
+    /// At most <paramref name="maxReused"/> leading blocks are reused, counting GPU hits and loads together.
+    /// vLLM caches a block once all its tokens are scheduled, so a scheduler passes the index of the first block
+    /// another request has scheduled only part of. The keys after the limit are taken as new blocks and computed.
+    /// A key already on the GPU gets a private copy, and a lower-tier copy is dropped. A lookup of the first <paramref name="maxReused"/> keys finds
+    /// what such a start reuses.
+    /// </para>
     /// </summary>
-    Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks);
+    Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks, int maxReused = int.MaxValue);
 
     /// <summary>
     /// Gives a running request <paramref name="blocks"/> more blocks. Empty blocks go first, then kept blocks are
