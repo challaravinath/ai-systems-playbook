@@ -59,22 +59,23 @@ internal sealed class ReferenceTiers(int gpuCapacity, int blockSize, int cpuCapa
         return got;
     }
 
-    public (int Hits, int Misses, int Private)? TryStart(long request, IReadOnlyList<ulong> keys, int firstBlocks)
+    public (int Hits, int Misses, int Private)? TryStart(long request, IReadOnlyList<ulong> keys, int firstBlocks, int maxReused = int.MaxValue)
     {
         int gpuHits = 0;
-        while (gpuHits < keys.Count && _gpu.Contains(keys[gpuHits]))
+        while (gpuHits < keys.Count && gpuHits < maxReused && _gpu.Contains(keys[gpuHits]))
             gpuHits++;
 
+        // GPU hits and loads together stay within the limit.
         var chain = new List<ulong>();
         foreach (ulong key in keys.Skip(gpuHits))
         {
-            if (chain.Contains(key) || !(_cpu.Contains(key) || _disk.Contains(key)))
+            if (gpuHits + chain.Count == maxReused || chain.Contains(key) || !(_cpu.Contains(key) || _disk.Contains(key)))
                 break;
             chain.Add(key);
         }
 
         int evictedBefore = _gpu.EvictedKeys.Count;
-        var got = _gpu.TryStart(request, keys, firstBlocks);
+        var got = _gpu.TryStart(request, keys, firstBlocks, maxReused);
         if (got is null)
             return null;
 

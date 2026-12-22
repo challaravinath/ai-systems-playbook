@@ -77,6 +77,72 @@ public class TieredCacheGrowTests
     }
 
     [Fact]
+    public void A_limit_stops_loads_and_the_cut_off_key_is_computed()
+    {
+        var cache = FiveSixOnGpuOneTwoOnCpu();
+        long computed = cache.Tiers.Recomputed;
+
+        Assert.Equal(new Admission(0, 2, 0), cache.TryStart(0, [1, 2], firstBlocks: 2, maxReused: 1));
+
+        Assert.Equal((1L, computed + 1, 1L), (cache.Tiers.LoadedFromCpu, cache.Tiers.Recomputed, cache.Tiers.CopiesDropped));
+        Assert.True(cache.OnGpu(2) && !cache.OnCpu(2));
+    }
+
+    [Fact]
+    public void A_limit_below_the_gpu_hits_gives_the_cut_off_key_a_private_copy()
+    {
+        var cache = Lru(gpu: 4, cpu: 4);
+        cache.TryAdmit(100, [5, 6], 0);
+        cache.Release(100);
+
+        Assert.Equal(new Admission(1, 1, 0), cache.TryStart(0, [5, 6], firstBlocks: 1, maxReused: 1));
+
+        // Request 0 holds key 5's block and its own copy of key 6; the cached block for key 6 stays kept.
+        Assert.Equal((1L, 3L), (cache.Stats.HitBlocks, cache.Stats.MissBlocks));
+        Assert.Equal((0L, 0L), (cache.Tiers.LoadedFromCpu, cache.Tiers.LoadedFromDisk));
+        Assert.True(cache.OnGpu(5) && cache.OnGpu(6));
+        Assert.Equal(2, cache.AvailableBlocks);
+    }
+
+    [Fact]
+    public void A_limit_at_or_above_what_is_found_changes_nothing()
+    {
+        // At the limit, with two loadable blocks and no GPU hits.
+        var limited = FiveSixOnGpuOneTwoOnCpu();
+        var plain = FiveSixOnGpuOneTwoOnCpu();
+        var got = limited.TryStart(0, [1, 2, 3], firstBlocks: 2, maxReused: 2);
+        Assert.NotNull(got);
+        Assert.Equal(plain.TryStart(0, [1, 2, 3], firstBlocks: 2), got);
+        Assert.Equal(2L, limited.Tiers.LoadedFromCpu);
+        Assert.Equal((plain.Stats, plain.Tiers, plain.CpuBlocks), (limited.Stats, limited.Tiers, limited.CpuBlocks));
+
+        // Above it, with two GPU hits.
+        limited = Lru(gpu: 4, cpu: 4);
+        plain = Lru(gpu: 4, cpu: 4);
+        foreach (var cache in new[] { limited, plain })
+        {
+            cache.TryAdmit(100, [1, 2], 0);
+            cache.Release(100);
+        }
+        got = limited.TryStart(0, [1, 2, 3], firstBlocks: 1, maxReused: 5);
+        Assert.Equal(new Admission(2, 1, 0), got);
+        Assert.Equal(plain.TryStart(0, [1, 2, 3], firstBlocks: 1), got);
+        Assert.Equal((plain.Stats, plain.Tiers, plain.CpuBlocks), (limited.Stats, limited.Tiers, limited.CpuBlocks));
+    }
+
+    [Fact]
+    public void A_negative_limit_throws_and_changes_nothing()
+    {
+        var cache = FiveSixOnGpuOneTwoOnCpu();
+        var before = (cache.Stats, cache.Tiers, cache.CpuBlocks, cache.DiskBlocks);
+
+        var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => cache.TryStart(0, new List<ulong> { 1, 2 }, 1, maxReused: -1));
+
+        Assert.Equal("maxReused", thrown.ParamName);
+        Assert.Equal(before, (cache.Stats, cache.Tiers, cache.CpuBlocks, cache.DiskBlocks));
+    }
+
+    [Fact]
     public void A_refused_start_changes_no_tier()
     {
         var cache = FiveSixOnGpuOneTwoOnCpu();
@@ -187,8 +253,9 @@ public class TieredCacheGrowTests
         var reference = new ReferenceTiers(gpu, blockSize: 4, cpu);
         var rng = new Random(seed + 100);
         var running = new List<long>();
+        var limits = new Random(seed + 200);
         var seen = new HashSet<ulong>();
-        int partialLoads = 0;
+        int partialLoads = 0, limitedStarts = 0;
 
         foreach (var step in RandomSessions.Steps(seed, 4_000))
         {
@@ -201,12 +268,18 @@ public class TieredCacheGrowTests
             else
             {
                 seen.UnionWith(step.Keys);
-                var lookup = cache.Lookup(step.Keys);
+                // Half the starts may reuse only part of what is found. A lookup of the keys up to the limit finds
+                // what a limited start reuses, since both stop at a prefix.
+                int limit = limits.Next(2) == 0 ? int.MaxValue : limits.Next(0, step.Keys.Count + 1);
+                var whole = cache.Lookup(step.Keys);
+                var lookup = cache.Lookup(step.Keys.Take(limit).ToList());
+                if (lookup != whole)
+                    limitedStarts++;
                 int first = rng.Next(2) == 0 ? lookup.Loadable + rng.Next(0, 3) : rng.Next(0, 3);
                 long loadsBefore = cache.Tiers.LoadedFromCpu + cache.Tiers.LoadedFromDisk;
 
-                var got = cache.TryStart(step.Request, step.Keys, first);
-                var expected = reference.TryStart(step.Request, step.Keys, first);
+                var got = cache.TryStart(step.Request, step.Keys, first, limit);
+                var expected = reference.TryStart(step.Request, step.Keys, first, limit);
 
                 Assert.Equal(expected is null, got is null);
                 if (got is { } g && expected is { } e)
@@ -250,5 +323,7 @@ public class TieredCacheGrowTests
         Assert.True(s.LoadedFromDisk > 20, $"only {s.LoadedFromDisk} loaded from disk");
         Assert.True(s.CopiesDropped > 10, $"only {s.CopiesDropped} copies dropped");
         Assert.True(partialLoads > 20, $"only {partialLoads} starts took fewer blocks than they could load");
+        // Observed 659 to 738 limited starts across the four setups.
+        Assert.True(limitedStarts > 50, $"only {limitedStarts} starts were cut by the limit");
     }
 }
