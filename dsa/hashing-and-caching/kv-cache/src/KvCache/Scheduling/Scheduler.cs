@@ -7,20 +7,24 @@ namespace KvCache.Scheduling;
 /// <list type="number">
 /// <item>Requests whose arrival time has passed join the waiting queue. With nothing running or waiting, the
 /// clock jumps to the next arrival.</item>
-/// <item>Running requests go first, in order. Each computes its next token, taking a new block when its last one
-/// is full.</item>
+/// <item>Running requests go first, in order. Each computes what it hasn't yet (the rest of its prompt or its next
+/// token), taking new blocks when its last one is full. With chunked prefill it computes as much as the budget
+/// left allows, and once the budget is spent the rest wait for the next step, as in vLLM's loop
+/// "while req_index &lt; len(self.running) and token_budget &gt; 0".</item>
 /// <item>Then waiting requests, first come first served, while the token budget and the running limit allow. A
 /// request's prompt is looked up first. Blocks found on the GPU are hits and blocks found in a lower tier are
 /// loaded, and neither counts against the token budget, as in vLLM, where only the tokens to compute are taken
-/// from it. When the next request doesn't fit, admission stops for the step, with no skipping ahead.</item>
+/// from it. With chunked prefill a request starts with as much of its prompt as the budget left allows, and only
+/// the blocks for that part. When the next request doesn't fit, admission stops for the step, with no skipping
+/// ahead.</item>
 /// <item>The clock moves on by the cost model's time for the step.</item>
 /// <item>A request whose computed tokens caught up writes one output token. One that has written all its output
 /// finishes and gives its blocks back.</item>
 /// </list>
-/// For now a whole prompt must fit in one step's budget, and a running request that can't get a block waits. In
-/// a step where one waited, no new request is admitted, as vLLM admits none in a step where memory ran out. A run
-/// where nothing can move, once nothing is left to arrive, stops with an error. Chunked prefill and pre-emption
-/// come next.
+/// Without chunked prefill a whole prompt must fit in one step's budget. A running request that can't get its
+/// blocks waits. In a step where one waited, no new request is admitted, as vLLM admits none in a step where
+/// memory ran out. A run where nothing can move, once nothing is left to arrive, stops with an error.
+/// Pre-emption comes next.
 /// <para>
 /// vLLM's source notes that "When all tokens hit the cache, we must recompute the last token to obtain logits.
 /// Thus, set max_cache_hit_length to prompt_length - 1", and its block alignment makes that the whole last block.
@@ -105,8 +109,16 @@ public sealed class Scheduler
         foreach (var r in _running)
         {
             int tokens = r.TokensToCompute;
-            if (tokens > budget)
+            if (_options.ChunkedPrefill)
+            {
+                if (budget == 0)
+                    break;
+                tokens = Math.Min(tokens, budget);
+            }
+            else if (tokens > budget)
+            {
                 continue;
+            }
             int more = r.BlocksFor(r.ComputedTokens + tokens) - _held[r.Id];
             if (more > 0 && !_cache.TryGrow(r.Id, more))
             {
@@ -132,10 +144,12 @@ public sealed class Scheduler
             }
             int ready = (found.OnGpu + found.Loadable) * r.BlockSize;
             int tokens = r.PromptTokens - ready;
-            if (tokens > budget)
+            if (_options.ChunkedPrefill)
+                tokens = Math.Min(tokens, budget);
+            if (tokens == 0 || tokens > budget)
                 break;
 
-            int blocks = r.BlocksFor(r.PromptTokens);
+            int blocks = r.BlocksFor(ready + tokens);
             if (_cache.TryStart(r.Id, keys, blocks - found.OnGpu) is null)
                 break;
 

@@ -16,10 +16,11 @@ public class SchedulerTests
 
     private static PrefixCache Gpu(int capacity) => new(capacity, Bs, new LruPolicy());
 
-    private static (Scheduler Scheduler, List<StepRecord> Steps) Make(IGrowableBlockManager cache, int budget = 100, int maxRunning = 16)
+    private static (Scheduler Scheduler, List<StepRecord> Steps) Make(
+        IGrowableBlockManager cache, int budget = 100, int maxRunning = 16, bool chunked = false)
     {
         var steps = new List<StepRecord>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked)) { OnStep = steps.Add };
         return (scheduler, steps);
     }
 
@@ -171,6 +172,88 @@ public class SchedulerTests
     }
 
     [Fact]
+    public void With_chunked_prefill_a_long_prompt_is_read_over_several_steps_holding_blocks_only_for_what_is_computed()
+    {
+        var cache = Gpu(8);
+        var held = new List<int>();
+        var steps = new List<StepRecord>();
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(4, 16, chunkedPrefill: true))
+        {
+            OnStep = s => { steps.Add(s); held.Add(cache.Blocks.Held); },
+        };
+        var a = Req(0, 0, input: 10, output: 1, 1, 2);
+
+        RunWithin(scheduler, [a]);
+
+        Assert.Equal([4, 4, 2], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 4L, 8L], steps.Select(s => s.ContextTokens));
+        Assert.Equal([1, 2, 3], held);
+        Assert.Equal(Ms(4, 0) + Ms(4, 4) + Ms(2, 8), a.FirstTokenMs!.Value, 9);
+        Assert.Equal(a.FirstTokenMs, a.FinishMs);
+        Assert.True(cache.Contains(1) && cache.Contains(2));
+    }
+
+    [Fact]
+    public void With_chunked_prefill_a_prompt_chunk_takes_what_the_running_requests_leave()
+    {
+        // Budget 4. a's 2-token prompt and the first 2 of b's 8 share step 0. Then a writes one token a step and b
+        // takes the other 3 each step.
+        var (scheduler, steps) = Make(Gpu(16), budget: 4, chunked: true);
+        var a = Req(0, 0, 2, 3);
+        var b = Req(1, 0, 8, 1, 1, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        Assert.Equal([4, 4, 4], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 4L, 8L], steps.Select(s => s.ContextTokens));
+        Assert.Equal(steps[0].EndMs, a.FirstTokenMs!.Value, 9);
+        Assert.Equal(steps[2].EndMs, a.FinishMs!.Value, 9);
+        Assert.Equal(steps[2].EndMs, b.FirstTokenMs!.Value, 9);
+    }
+
+    [Fact]
+    public void With_chunked_prefill_every_loadable_block_is_loaded_in_the_first_step()
+    {
+        // GPU of 4. Keys 1, 2 and 3 are pushed down to the CPU by a 4-block request. Then a 15-token prompt on
+        // those keys, with a budget of 2, loads all 3 at its start (vLLM loads only then) and computes 2 tokens,
+        // then 1 more.
+        var cache = new TieredCache(4, Bs, new LruPolicy(), cpuCapacity: 8);
+        cache.TryAdmit(100, [1, 2, 3], 0);
+        cache.Release(100);
+        cache.TryAdmit(101, [5, 6, 7, 8], 0);
+        cache.Release(101);
+        Assert.True(cache.OnCpu(1) && cache.OnCpu(2) && cache.OnCpu(3));
+        var (scheduler, steps) = Make(cache, budget: 2, chunked: true);
+        var r = Req(0, 0, 15, 1, 1, 2, 3);
+
+        RunWithin(scheduler, [r]);
+
+        Assert.Equal(3L, cache.Tiers.LoadedFromCpu);
+        Assert.Equal((2, 12L, 3), (steps[0].BatchedTokens, steps[0].ContextTokens, steps[0].BlocksCopied));
+        Assert.Equal((1, 14L, 0), (steps[1].BatchedTokens, steps[1].ContextTokens, steps[1].BlocksCopied));
+        Assert.Equal(Ms(2, 12, 3) + Ms(1, 14), r.FirstTokenMs!.Value, 9);
+    }
+
+    [Fact]
+    public void No_new_request_starts_in_a_step_where_a_running_one_waited_for_blocks()
+    {
+        // GPU of 4, budget 8. Step 0, the hog's 5-token prompt takes 2 blocks and a's first 3 tokens take 1. In
+        // steps 1 and 2, a's next 7 tokens need 2 more blocks with 1 free, so a waits. c needs 1 token and 1 block,
+        // both free, but must not start. The hog finishes in step 2, a grows in step 3 and finishes in step 4,
+        // when c starts.
+        var (scheduler, steps) = Make(Gpu(4), budget: 8, chunked: true);
+        var hog = Req(0, 0, 5, 3, 1);
+        var a = Req(1, 0, 12, 1, 3, 4, 5);
+        var c = Req(2, 0, 1, 1);
+
+        RunWithin(scheduler, [hog, a, c]);
+
+        Assert.Equal([8, 1, 1, 8, 2], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0, 1, 1, 0, 0], steps.Select(s => s.WaitedForBlocks));
+        Assert.Equal(steps[4].EndMs, c.FirstTokenMs!.Value, 9);
+    }
+
+    [Fact]
     public void Without_pre_emption_a_run_where_no_request_can_move_stops_with_an_error()
     {
         // Each prompt fills a block; growing past it needs a second block that the other request holds.
@@ -183,12 +266,16 @@ public class SchedulerTests
     }
 
     [Theory]
-    [InlineData(1, 6, 3)]
-    [InlineData(2, 40, 8)]
-    [InlineData(3, 200, 64)]
-    public void Every_step_keeps_the_rules_and_every_request_finishes(int seed, int budget, int maxRunning)
+    [InlineData(1, 6, 3, false)]
+    [InlineData(2, 40, 8, false)]
+    [InlineData(3, 200, 64, false)]
+    [InlineData(1, 6, 3, true)]
+    [InlineData(2, 9, 8, true)]
+    [InlineData(3, 200, 64, true)]
+    public void Every_step_keeps_the_rules_and_every_request_finishes(int seed, int budget, int maxRunning, bool chunked)
     {
-        CheckRun(seed, capacity: 4_000, budget, maxRunning, maxPrompt: budget, maxOutput: 6, maxGapMs: 40, minHits: 50);
+        // Without chunking every prompt must fit the budget; with it, prompts may be far longer.
+        CheckRun(seed, capacity: 4_000, budget, maxRunning, chunked, maxPrompt: chunked ? 23 : budget, maxOutput: 6, maxGapMs: 40, minHits: 50);
     }
 
     /// <summary>
@@ -197,12 +284,15 @@ public class SchedulerTests
     /// stall, since a stall would need every running request holding fewer than 3 blocks and none free.
     /// </summary>
     [Theory]
-    [InlineData(4)]
-    [InlineData(5)]
-    public void On_a_small_gpu_requests_wait_for_blocks_and_still_all_finish(int seed)
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(4, true)]
+    [InlineData(5, true)]
+    public void On_a_small_gpu_requests_wait_for_blocks_and_still_all_finish(int seed, bool chunked)
     {
-        var (cache, steps) = CheckRun(seed, capacity: 7, budget: 20, maxRunning: 3, maxPrompt: 8, maxOutput: 5, maxGapMs: 2, minHits: 5);
-        // Observed for seeds 4 and 5, 14 and 13 waits and 117 and 115 evictions.
+        var (cache, steps) = CheckRun(seed, capacity: 7, budget: chunked ? 6 : 20, maxRunning: 3, chunked, maxPrompt: 8, maxOutput: 5, maxGapMs: 2, minHits: 5);
+        // Observed for seeds 4 and 5, 14 and 13 waits and 117 and 115 evictions, and with chunking (budget 6) 7 and
+        // 10 waits and 114 and 112 evictions.
         int waits = steps.Sum(s => s.WaitedForBlocks);
         Assert.True(waits > 5, $"only {waits} waits");
         Assert.True(cache.Stats.Evictions > 50, $"only {cache.Stats.Evictions} evictions");
@@ -210,13 +300,13 @@ public class SchedulerTests
 
     /// <summary>300 random requests with shared prefixes; every step and every request is checked.</summary>
     private static (PrefixCache Cache, List<StepRecord> Steps) CheckRun(
-        int seed, int capacity, int budget, int maxRunning, int maxPrompt, int maxOutput, int maxGapMs, int minHits)
+        int seed, int capacity, int budget, int maxRunning, bool chunked, int maxPrompt, int maxOutput, int maxGapMs, int minHits)
     {
         var rng = new Random(seed);
         var cache = Gpu(capacity);
         var steps = new List<StepRecord>();
         var held = new List<int>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning))
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked))
         {
             OnStep = s => { steps.Add(s); held.Add(cache.Blocks.Held); },
         };
@@ -255,9 +345,9 @@ public class SchedulerTests
     [Fact]
     public void Bad_setup_throws()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(0, 4));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 0));
-        Assert.Throws<ArgumentNullException>(() => new Scheduler(null!, Cost, new SchedulerOptions(8, 4)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(0, 4, chunkedPrefill: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 0, chunkedPrefill: true));
+        Assert.Throws<ArgumentNullException>(() => new Scheduler(null!, Cost, new SchedulerOptions(8, 4, chunkedPrefill: false)));
 
         var (scheduler, _) = Make(Gpu(8));
         Assert.Throws<ArgumentException>(() => scheduler.Run([Req(0, 10, 4, 1, 1), Req(1, 5, 4, 1, 2)]));
