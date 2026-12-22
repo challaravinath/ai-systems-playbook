@@ -89,10 +89,10 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
         return (hits, keys.Count - hits, privateBlocks);
     }
 
-    public (int Hits, int Misses, int Private)? TryStart(long request, IReadOnlyList<ulong> keys, int firstBlocks, int maxReused = int.MaxValue)
+    public (int Hits, int Misses, int Private)? TryStart(long request, IReadOnlyList<ulong> keys, int firstBlocks)
     {
         int hits = 0;
-        while (hits < keys.Count && hits < maxReused && _cached.Any(e => e.Key == keys[hits]))
+        while (hits < keys.Count && _cached.Any(e => e.Key == keys[hits]))
             hits++;
 
         int keptHits = keys.Take(hits).Distinct().Count(k => _cached.Single(e => e.Key == k).Holders == 0);

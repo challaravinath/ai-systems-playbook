@@ -36,8 +36,7 @@ namespace KvCache.Tiers;
 /// A request can also start with part of its blocks and grow (<see cref="IGrowableBlockManager"/>). Lower-tier
 /// copies are loaded only for the blocks taken at the start, the same lookup as an admission. A key reached
 /// later by a grow is computed, and its lower-tier copy is dropped. <see cref="TryAdmit"/> is a start that
-/// takes every block at once. A start's reuse limit counts GPU hits and loads together. Keys after it are
-/// computed, and their lower-tier copies are dropped.
+/// takes every block at once.
 /// </para>
 /// <para>
 /// Belady is refused here. It is the yardstick for the GPU alone; with a second chance in a lower tier, the best
@@ -95,15 +94,14 @@ public sealed class TieredCache : IGrowableBlockManager
     public Admission? TryAdmit(long request, IReadOnlyList<ulong> fullBlockKeys, int privateTokens)
     {
         ArgumentNullException.ThrowIfNull(fullBlockKeys);
-        return Start(request, fullBlockKeys, int.MaxValue, () => _gpu.TryAdmit(request, fullBlockKeys, privateTokens));
+        return Start(request, fullBlockKeys, () => _gpu.TryAdmit(request, fullBlockKeys, privateTokens));
     }
 
     /// <inheritdoc/>
-    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks, int maxReused = int.MaxValue)
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks)
     {
         ArgumentNullException.ThrowIfNull(promptKeys);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxReused);
-        return Start(request, promptKeys, maxReused, () => _gpu.TryStart(request, promptKeys, firstBlocks, maxReused));
+        return Start(request, promptKeys, () => _gpu.TryStart(request, promptKeys, firstBlocks));
     }
 
     /// <inheritdoc/>
@@ -136,13 +134,10 @@ public sealed class TieredCache : IGrowableBlockManager
         _keysLeft.Remove(request);
     }
 
-    private Admission? Start(long request, IReadOnlyList<ulong> keys, int maxReused, Func<Admission?> startOnGpu)
+    private Admission? Start(long request, IReadOnlyList<ulong> keys, Func<Admission?> startOnGpu)
     {
-        // The limit counts GPU hits and loads together; the GPU applies it to its own hits.
-        int gpuHits = Math.Min(_gpu.Lookup(keys).OnGpu, maxReused);
+        int gpuHits = _gpu.Lookup(keys).OnGpu;
         var (run, runFromCpu) = LowerTierRun(keys, gpuHits);
-        if (run.Count > maxReused - gpuHits)
-            run.RemoveRange(maxReused - gpuHits, run.Count - (maxReused - gpuHits));
 
         if (startOnGpu() is not { } got)
             return null;
