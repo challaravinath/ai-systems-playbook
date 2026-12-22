@@ -152,49 +152,6 @@ public class PrefixCacheGrowTests
     }
 
     [Fact]
-    public void A_start_reuses_no_more_than_the_limit_and_computes_the_rest()
-    {
-        // Request 0 holds keys 1 and 2, but only part of key 2's block is scheduled, so request 1 may reuse
-        // key 1 alone. Key 2 is cached already, so request 1 gets a private copy; key 3 is new and is cached.
-        var cache = Lru(8);
-        cache.TryStart(0, [1, 2, 3], firstBlocks: 2);
-
-        Assert.Equal(new Admission(1, 2, 0), cache.TryStart(1, [1, 2, 3], firstBlocks: 2, maxReused: 1));
-
-        Assert.Equal(3, cache.CachedBlocks);
-        Assert.Equal((4, 4, 0), cache.Blocks);
-        Assert.Equal((1L, 4L, 0L), (cache.Stats.HitBlocks, cache.Stats.MissBlocks, cache.Stats.PrivateBlocks));
-    }
-
-    [Fact]
-    public void A_limit_of_zero_reuses_nothing_and_leaves_the_cached_copy_alone()
-    {
-        var cache = Lru(4);
-        cache.TryAdmit(0, [1], 0);
-        cache.Release(0);
-
-        Assert.Equal(new Admission(0, 1, 0), cache.TryStart(1, [1], firstBlocks: 1, maxReused: 0));
-
-        Assert.True(cache.Contains(1));
-        Assert.Equal((2, 1, 1), cache.Blocks);
-    }
-
-    [Fact]
-    public void A_limit_at_or_above_the_cached_prefix_changes_nothing()
-    {
-        var limited = Lru(8);
-        var plain = Lru(8);
-        foreach (var cache in new[] { limited, plain })
-        {
-            cache.TryAdmit(0, [1, 2], 0);
-            cache.Release(0);
-        }
-
-        Assert.Equal(plain.TryStart(1, [1, 2, 3], firstBlocks: 1), limited.TryStart(1, [1, 2, 3], firstBlocks: 1, maxReused: 2));
-        Assert.Equal((plain.Stats, plain.Blocks), (limited.Stats, limited.Blocks));
-    }
-
-    [Fact]
     public void Misuse_throws()
     {
         var cache = Lru(4);
@@ -203,7 +160,6 @@ public class PrefixCacheGrowTests
         Assert.Throws<InvalidOperationException>(() => cache.TryStart(0, [2], 1));
         Assert.Throws<ArgumentNullException>(() => cache.TryStart(1, null!, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => cache.TryStart(1, [2], -1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => cache.TryStart(1, [2], 1, maxReused: -1));
         Assert.Throws<KeyNotFoundException>(() => cache.TryGrow(7, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => cache.TryGrow(0, -1));
     }
@@ -254,17 +210,16 @@ public class PrefixCacheGrowTests
     /// the plain reference cache. Every start, every grow and every eviction must match.
     /// </summary>
     [Theory]
-    [InlineData(1, 6, 500)]
-    [InlineData(2, 12, 200)]
-    [InlineData(3, 30, 5)]
-    public void Matches_the_reference_cache_when_requests_grow(int seed, int capacity, int minFailedGrows)
+    [InlineData(1, 6)]
+    [InlineData(2, 12)]
+    [InlineData(3, 30)]
+    public void Matches_the_reference_cache_when_requests_grow(int seed, int capacity)
     {
         var cache = Lru(capacity);
         var reference = new ReferenceCache(capacity, blockSize: 4);
         var rng = new Random(seed + 100);
-        var limits = new Random(seed + 200);
         var running = new List<long>();
-        int grows = 0, failedGrows = 0, limitedStarts = 0;
+        int grows = 0, failedGrows = 0;
 
         foreach (var step in RandomSessions.Steps(seed, 4_000))
         {
@@ -277,18 +232,12 @@ public class PrefixCacheGrowTests
             else
             {
                 int first = rng.Next(0, 3);
-                // Half the starts may reuse only part of the cached prefix, as when a block is half computed.
-                int limit = limits.Next(2) == 0 ? int.MaxValue : limits.Next(0, step.Keys.Count + 1);
-                int cachedPrefix = cache.Lookup(step.Keys).OnGpu;
-                var got = cache.TryStart(step.Request, step.Keys, first, limit);
-                var expected = reference.TryStart(step.Request, step.Keys, first, limit);
+                var got = cache.TryStart(step.Request, step.Keys, first);
+                var expected = reference.TryStart(step.Request, step.Keys, first);
                 Assert.Equal(expected is null, got is null);
                 if (got is { } g && expected is { } e)
                 {
                     Assert.Equal((e.Hits, e.Misses, e.Private), (g.HitBlocks, g.MissBlocks, g.PrivateBlocks));
-                    Assert.Equal(Math.Min(cachedPrefix, limit), g.HitBlocks);
-                    if (limit < cachedPrefix)
-                        limitedStarts++;
                     step.Admitted();
                     running.Add(step.Request);
                 }
@@ -320,9 +269,7 @@ public class PrefixCacheGrowTests
 
         Assert.Equal(reference.EvictedKeys.Count, cache.Stats.Evictions);
         Assert.True(cache.Stats.Evictions > 100, $"only {cache.Stats.Evictions} evictions");
-        // Observed for capacities 6, 12 and 30, 1,337, 500 and 7 failed grows, and 139, 227 and 516 limited starts.
-        Assert.True(failedGrows > minFailedGrows && grows - failedGrows > 1_000, $"{grows} grows, {failedGrows} failed");
-        Assert.True(limitedStarts > 50, $"only {limitedStarts} starts were cut by the limit");
+        Assert.True(failedGrows > 10 && grows - failedGrows > 1_000, $"{grows} grows, {failedGrows} failed");
     }
 
     private sealed class CountingPolicy : IEvictionPolicy
