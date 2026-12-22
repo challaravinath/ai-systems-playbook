@@ -39,25 +39,33 @@ public class SchedulerMatchesReferenceTests
     }
 
     [Theory]
-    [InlineData(1, 7, 20, 3, true, 2)]
-    [InlineData(2, 7, 20, 3, true, 5)]
-    [InlineData(3, 64, 24, 8, false, 10)]
-    [InlineData(4, 200, 60, 16, false, 3)]
-    [InlineData(5, 400, 400, 64, false, 1)]
-    [InlineData(6, 64, 24, 8, false, 200)]
-    public async Task Every_step_and_every_request_match_the_reference(int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs)
+    [InlineData(1, 7, 20, 3, true, 2, false)]
+    [InlineData(2, 7, 20, 3, true, 5, false)]
+    [InlineData(3, 64, 24, 8, false, 10, false)]
+    [InlineData(4, 200, 60, 16, false, 3, false)]
+    [InlineData(5, 400, 400, 64, false, 1, false)]
+    [InlineData(6, 64, 24, 8, false, 200, false)]
+    // Chunked prefill, with budgets well below the longest prompts (23 tokens) so prompts are split.
+    [InlineData(1, 7, 6, 3, true, 2, true)]
+    [InlineData(2, 7, 6, 3, true, 5, true)]
+    [InlineData(3, 64, 9, 8, false, 10, true)]
+    [InlineData(4, 200, 13, 16, false, 3, true)]
+    [InlineData(5, 400, 16, 64, false, 1, true)]
+    [InlineData(6, 64, 7, 8, false, 200, true)]
+    public async Task Every_step_and_every_request_match_the_reference(
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked)
     {
         var work = Workload(seed, 400, small, maxGapMs);
 
         var steps = new List<StepRecord>();
         var cache = new PrefixCache(capacity, Bs, new LruPolicy());
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked)) { OnStep = steps.Add };
         var requests = work.Select((w, i) => SimRequest.From(i,
             new TraceRequest(w.Arrival, w.Keys, w.Prompt - w.Keys.Length * Bs + w.Output, w.Prompt, w.Output), Bs)).ToList();
         // A broken loop fails here with a TimeoutException instead of hanging the test run.
         await Task.Run(() => scheduler.Run(requests)).WaitAsync(TimeSpan.FromSeconds(30));
 
-        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning);
+        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning, chunked);
         var jobs = reference.Run(work.Select((w, i) => new ReferenceScheduler.Job
         {
             Id = i, Arrival = w.Arrival, Keys = w.Keys.ToList(), Prompt = w.Prompt, Output = w.Output,
@@ -79,11 +87,16 @@ public class SchedulerMatchesReferenceTests
                 (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens));
         }
 
-        // The workloads reach the paths that matter. Hits always, waits and evictions on the small GPUs, and the
-        // clock jumping over idle time when arrivals are sparse. The rule that admits nobody in a step where a
-        // running request waited can't change a result yet. A running request grows by 1 block at a time, so when
-        // it can't, no newcomer can start either. It becomes visible with chunked prefill and is tested there.
+        // The workloads reach the paths that matter. Hits always, waits and evictions on the small GPUs, the clock
+        // jumping over idle time when arrivals are sparse, and with chunking, many prompts longer than the budget.
+        // Observed on the 7-block GPU, 14 and 15 waits without chunking and 6 and 16 with it, 161 to 182
+        // evictions; 123 to 264 prompts longer than the budget in the chunked cases; 211 and 197 idle jumps.
         Assert.True(cache.Stats.HitBlocks > 100, $"only {cache.Stats.HitBlocks} hits");
+        if (chunked && budget < 23)
+        {
+            int split = work.Count(w => w.Prompt > budget);
+            Assert.True(split > 50, $"only {split} prompts longer than the budget");
+        }
         if (maxGapMs >= 100)
         {
             int jumps = steps.Zip(steps.Skip(1)).Count(p => p.Second.StartMs > p.First.EndMs);

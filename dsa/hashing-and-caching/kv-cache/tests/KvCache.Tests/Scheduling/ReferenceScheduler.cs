@@ -6,9 +6,11 @@ namespace KvCache.Tests.Scheduling;
 /// <summary>
 /// The answer key for Scheduler. It has the same rules, written as plainly as possible on the plain
 /// ReferenceCache, with lists, linear scans and no code shared with Scheduler except the cost formula. Slow, but
-/// each rule is one obvious line.
+/// each rule is one obvious line. Its chunked prefill lines follow the scheduler's closely, so a mistake in that
+/// rule would be shared. The hand-worked chunking tests in SchedulerTests are what check it. It runs on the GPU
+/// cache alone, so nothing is ever loaded or copied here.
 /// </summary>
-internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel cost, int budget, int maxRunning)
+internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel cost, int budget, int maxRunning, bool chunked)
 {
     internal sealed class Job
     {
@@ -57,12 +59,21 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
             int waited = 0;
             var work = new List<(Job Job, int Tokens)>();
 
-            // Running requests first. Each computes what it hasn't yet, growing its blocks if needed.
+            // Running requests first. Each computes what it hasn't yet, growing its blocks if needed. With chunking
+            // it computes as much as the budget left allows, and once the budget is gone the rest wait.
             foreach (var j in running)
             {
                 int tokens = j.Prompt + j.Generated - j.Computed;
-                if (tokens > left)
+                if (chunked)
+                {
+                    if (left == 0)
+                        break;
+                    tokens = Math.Min(tokens, left);
+                }
+                else if (tokens > left)
+                {
                     continue;
+                }
                 int more = BlocksFor(j.Computed + tokens) - j.Blocks;
                 if (more > 0 && !_cache.TryGrow(j.Id, more))
                 {
@@ -87,9 +98,11 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
                     hits = keys.TakeWhile(_cache.Contains).Count();
                 }
                 int tokens = j.Prompt - hits * blockSize;
-                if (tokens > left)
+                if (chunked)
+                    tokens = Math.Min(tokens, left);
+                if (tokens == 0 || tokens > left)
                     break;
-                int blocks = BlocksFor(j.Prompt);
+                int blocks = BlocksFor(hits * blockSize + tokens);
                 if (_cache.TryStart(j.Id, keys, blocks - hits) is null)
                     break;
                 waiting.RemoveAt(0);
