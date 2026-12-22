@@ -12,13 +12,16 @@ namespace KvCache.Blocks;
 /// <item>A lookup stops at the first missing key, as in vLLM. A later key may still be cached (its parent was
 /// evicted); that copy can't be used now and is left where it is, and this request's block for that key stays
 /// private, even if this request's own eviction then takes the old copy. The cached copy becomes reachable again
-/// once its parent is cached.</item>
+/// once its parent is cached. vLLM differs here. Its block pool notes "We currently don't de-duplicate the blocks
+/// in the cache", so its second copy is cached too and stays after release. In the Part A sweep this case came up
+/// for 9,516 of 79.5 million blocks looked up, about 0.012%.</item>
 /// <item>Empty blocks are used before any kept block is evicted. vLLM keeps empty and cached blocks in one free
 /// queue, so it can evict a cached block while an empty one waits; this class doesn't.</item>
 /// <item>On release, blocks are handed to the policy last block first, as vLLM frees them, so under LRU a
 /// request's deepest block goes first and its first block last.</item>
 /// <item>A request can also start with only part of its blocks and grow later (<see cref="IGrowableBlockManager"/>).
-/// <see cref="TryAdmit"/> is a start that takes every block at once.</item>
+/// <see cref="TryAdmit"/> is a start that takes every block at once. A start can be told to reuse fewer leading
+/// blocks than are cached, for a block whose tokens aren't all scheduled yet.</item>
 /// </list>
 /// </para>
 /// </summary>
@@ -74,14 +77,25 @@ public sealed class PrefixCache : IGrowableBlockManager
         ArgumentOutOfRangeException.ThrowIfNegative(privateTokens);
         long privateBlocks = ((long)privateTokens + BlockSize - 1) / BlockSize;
         // Every block at once, the misses and then the private blocks.
-        return Start(request, fullBlockKeys, hits => fullBlockKeys.Count - hits + privateBlocks);
+        return Start(request, fullBlockKeys, int.MaxValue, hits => fullBlockKeys.Count - hits + privateBlocks);
     }
 
-    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks)
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks) =>
+        TryStart(request, promptKeys, firstBlocks, int.MaxValue);
+
+    /// <summary>
+    /// As <see cref="TryStart(long, IReadOnlyList{ulong}, int)"/>, but reuses at most <paramref name="maxReused"/>
+    /// leading cached blocks. vLLM caches a block once all its tokens are scheduled, so a block a running request
+    /// has scheduled only part of can't be reused yet. A scheduler passes the index of the first such block here.
+    /// The keys after the limit are taken as new blocks, and a key cached already gets a private copy, as any grow
+    /// does.
+    /// </summary>
+    public Admission? TryStart(long request, IReadOnlyList<ulong> promptKeys, int firstBlocks, int maxReused)
     {
         ArgumentNullException.ThrowIfNull(promptKeys);
         ArgumentOutOfRangeException.ThrowIfNegative(firstBlocks);
-        return Start(request, promptKeys, _ => firstBlocks);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxReused);
+        return Start(request, promptKeys, maxReused, _ => firstBlocks);
     }
 
     public bool TryGrow(long request, int blocks)
@@ -104,7 +118,7 @@ public sealed class PrefixCache : IGrowableBlockManager
         return true;
     }
 
-    private Admission? Start(long request, IReadOnlyList<ulong> fullBlockKeys, Func<int, long> newBlocksFor)
+    private Admission? Start(long request, IReadOnlyList<ulong> fullBlockKeys, int maxReused, Func<int, long> newBlocksFor)
     {
         if (_requests.ContainsKey(request))
             throw new InvalidOperationException($"Request {request} is already admitted.");
@@ -114,7 +128,7 @@ public sealed class PrefixCache : IGrowableBlockManager
         // (with chained keys only a hash collision can repeat one).
         int hits = 0;
         var keptHits = new HashSet<int>();
-        while (hits < fullBlockKeys.Count && _blockOf.TryGetValue(fullBlockKeys[hits], out int cached))
+        while (hits < fullBlockKeys.Count && hits < maxReused && _blockOf.TryGetValue(fullBlockKeys[hits], out int cached))
         {
             if (_pool.RefCount(cached) == 0)
                 keptHits.Add(cached);
