@@ -3,8 +3,11 @@ using KvCache.Traces;
 
 namespace KvCache.Scheduling;
 
-/// <summary>Where a request is in the scheduler. A pre-empted request goes back to waiting.</summary>
-public enum RequestState { Waiting, Running, Finished, Cancelled }
+/// <summary>
+/// Where a request is in the scheduler. A request pre-empted for recompute goes back to waiting; one swapped out
+/// waits in the swapped queue with its KV in CPU memory.
+/// </summary>
+public enum RequestState { Waiting, Running, Swapped, Finished, Cancelled }
 
 /// <summary>
 /// One request as the scheduler sees it. As in vLLM V1 there is no prefill or decode phase. The request holds
@@ -76,7 +79,11 @@ public sealed class SimRequest
     private int _computed;
     private int _generated;
 
+    /// <summary>Times the request was pre-empted, by recompute or by swap.</summary>
     public int Preemptions { get; set; }
+
+    /// <summary>Of those, the times it was swapped out.</summary>
+    public int SwapOuts { get; private set; }
 
     /// <summary>Simulated time the first output token was written, in milliseconds.</summary>
     public double? FirstTokenMs { get; set; }
@@ -135,6 +142,19 @@ public sealed class SimRequest
         State = RequestState.Waiting;
         ComputedTokens = 0;
         Preemptions++;
+    }
+
+    /// <summary>
+    /// A swap pre-emption, as vLLM V0's: the request's KV is copied to CPU memory and the request waits in the
+    /// swapped queue, with everything it computed kept. Only a running request can be swapped out.
+    /// </summary>
+    public void PreemptForSwap()
+    {
+        if (State != RequestState.Running)
+            throw new InvalidOperationException($"Request {Id} is {State}, not running.");
+        State = RequestState.Swapped;
+        Preemptions++;
+        SwapOuts++;
     }
 
     /// <summary>

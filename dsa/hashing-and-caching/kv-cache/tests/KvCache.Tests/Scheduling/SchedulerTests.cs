@@ -18,10 +18,10 @@ public class SchedulerTests
 
     private static (Scheduler Scheduler, List<StepRecord> Steps) Make(
         IGrowableBlockManager cache, int budget = 100, int maxRunning = 16, bool chunked = false,
-        PreemptionMode preemption = PreemptionMode.None)
+        PreemptionMode preemption = PreemptionMode.None, int swapBlocks = 0)
     {
         var steps = new List<StepRecord>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption, swapBlocks)) { OnStep = steps.Add };
         return (scheduler, steps);
     }
 
@@ -354,6 +354,50 @@ public class SchedulerTests
         Assert.Equal((6, 6), (b.GeneratedTokens, b.OutputTokens));
     }
 
+    /// <summary>
+    /// The recompute trace above with swap. When a needs its third block, b is swapped out: its two blocks are
+    /// copied to the CPU (step 5 copies 2) and released, keeping its full blocks cached, and a's grow evicts the
+    /// deeper one. b can't come back until a finishes. Then key 2 is still on the GPU, its first output block is
+    /// copied back (step 9 copies 1), and it computes only its next token, not 5 tokens as with recompute.
+    /// </summary>
+    [Fact]
+    public void With_swap_the_latest_request_is_copied_out_and_back_and_computes_only_its_next_token()
+    {
+        var cache = Gpu(4);
+        var (scheduler, steps) = Make(cache, preemption: PreemptionMode.Swap, swapBlocks: 8);
+        var a = Req(0, 0, input: 4, output: 9, 1);
+        var b = Req(1, 0, input: 4, output: 9, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        Assert.Equal([8, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 8, 10, 12, 14, 8, 9, 10, 11, 8, 9, 10, 11], steps.Select(s => s.ContextTokens));
+        Assert.Equal([0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0], steps.Select(s => s.BlocksCopied));
+        Assert.Equal([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], steps.Select(s => s.Preempted));
+        Assert.Equal([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], steps.Select(s => s.SwappedOut));
+        Assert.Equal([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], steps.Select(s => s.SwappedIn));
+        Assert.Equal((1, 1), (b.Preemptions, b.SwapOuts));
+        Assert.Equal(steps[0].EndMs, b.FirstTokenMs);
+        Assert.Equal(steps[12].EndMs, b.FinishMs);
+        Assert.Equal(1L, cache.Stats.HitBlocks);
+        Assert.Equal(Ms(1, 8, copies: 2), steps[5].EndMs - steps[5].StartMs, 9);
+    }
+
+    [Fact]
+    public void With_swap_space_too_small_the_request_is_recomputed_instead()
+    {
+        var (scheduler, steps) = Make(Gpu(4), preemption: PreemptionMode.Swap, swapBlocks: 1);
+        var a = Req(0, 0, input: 4, output: 9, 1);
+        var b = Req(1, 0, input: 4, output: 9, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        // b holds 2 blocks and only 1 fits, so it goes the recompute way: the same steps as with recompute.
+        Assert.Equal([8, 2, 2, 2, 2, 1, 1, 1, 1, 5, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.All(steps, s => Assert.Equal((0, 0, 0), (s.BlocksCopied, s.SwappedOut, s.SwappedIn)));
+        Assert.Equal((1, 0), (b.Preemptions, b.SwapOuts));
+    }
+
     [Fact]
     public void Without_preemption_the_same_requests_wait_for_blocks_instead()
     {
@@ -420,16 +464,36 @@ public class SchedulerTests
         Assert.True(preempted > 3 && loaded > 50, $"{preempted} pre-emptions, {loaded} loads");
     }
 
+    /// <summary>
+    /// Swap on a GPU of 5, with swap space for 2 blocks, so some pre-emptions swap and some fall back to
+    /// recompute. Every request swapped out comes back, and every request finishes.
+    /// </summary>
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(4, true)]
+    [InlineData(5, true)]
+    public void On_a_small_gpu_with_swap_requests_swap_or_fall_back_and_still_all_finish(int seed, bool chunked)
+    {
+        var (cache, steps) = CheckRun(seed, capacity: 5, budget: chunked ? 6 : 20, maxRunning: 3, chunked, maxPrompt: 8,
+            maxOutput: 5, maxGapMs: 2, minHits: 5, PreemptionMode.Swap, swapBlocks: 2);
+        int preempted = steps.Sum(s => s.Preempted), swappedOut = steps.Sum(s => s.SwappedOut);
+        Assert.Equal(swappedOut, steps.Sum(s => s.SwappedIn));
+        // Observed 32 to 61 swapped out and 5 to 7 recomputed for want of swap space.
+        Assert.True(swappedOut > 20 && preempted - swappedOut > 2, $"{swappedOut} swapped, {preempted - swappedOut} recomputed");
+        Assert.All(steps, s => Assert.Equal(0, s.WaitedForBlocks));
+    }
+
     /// <summary>300 random requests with shared prefixes; every step and every request is checked.</summary>
     private static (PrefixCache Cache, List<StepRecord> Steps) CheckRun(
         int seed, int capacity, int budget, int maxRunning, bool chunked, int maxPrompt, int maxOutput, int maxGapMs, int minHits,
-        PreemptionMode preemption = PreemptionMode.None)
+        PreemptionMode preemption = PreemptionMode.None, int swapBlocks = 0)
     {
         var rng = new Random(seed);
         var cache = Gpu(capacity);
         var steps = new List<StepRecord>();
         var held = new List<int>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption))
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption, swapBlocks))
         {
             OnStep = s => { steps.Add(s); held.Add(cache.Blocks.Held); },
         };
@@ -460,8 +524,9 @@ public class SchedulerTests
         });
         Assert.All(held, h => Assert.InRange(h, 0, cache.Capacity));
         Assert.Equal(0, cache.Blocks.Held);
-        // Every request starts once, plus once more after each pre-emption.
+        // Every request starts once, plus once more after each pre-emption (a swapped request starts again too).
         Assert.Equal(300 + requests.Sum(r => r.Preemptions), cache.Stats.Admitted);
+        Assert.Equal(requests.Sum(r => r.SwapOuts), steps.Sum(s => s.SwappedOut));
         Assert.Equal(requests.Sum(r => r.Preemptions), steps.Sum(s => s.Preempted));
         Assert.True(cache.Stats.HitBlocks > minHits, $"only {cache.Stats.HitBlocks} hit blocks");
         return (cache, steps);
@@ -474,6 +539,15 @@ public class SchedulerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 0, chunkedPrefill: true, PreemptionMode.None));
         Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 4, chunkedPrefill: true, (PreemptionMode)7));
         Assert.Throws<ArgumentNullException>(() => new Scheduler(null!, Cost, new SchedulerOptions(8, 4, chunkedPrefill: false, PreemptionMode.None)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 4, false, PreemptionMode.Swap, swapBlocks: -1));
+        // Swap space means nothing without swap.
+        Assert.Throws<ArgumentException>(() => new SchedulerOptions(8, 4, false, PreemptionMode.Recompute, swapBlocks: 4));
+        Assert.Equal(0, new SchedulerOptions(8, 4, false, PreemptionMode.Swap).SwapBlocks);
+        // V0's swap had no tier below the GPU; with one, a block could be counted as both swapped and loaded.
+        Assert.Throws<ArgumentException>(() => new Scheduler(new TieredCache(8, Bs, new LruPolicy(), 8), Cost,
+            new SchedulerOptions(8, 4, false, PreemptionMode.Swap, swapBlocks: 4)));
+        // The swap mode refuses what recompute refuses, since it can fall back to recompute.
+        Assert.Throws<ArgumentException>(() => Make(Gpu(6), budget: 8, preemption: PreemptionMode.Swap, swapBlocks: 4).Scheduler.Run([Req(9, 0, 4, 21, 1)]));
 
         // With recompute, a request that couldn't fit even alone would be pre-empted forever. vLLM refuses to start
         // when the KV cache can't hold one request of the longest length; here such a request is refused. Prompt 16
