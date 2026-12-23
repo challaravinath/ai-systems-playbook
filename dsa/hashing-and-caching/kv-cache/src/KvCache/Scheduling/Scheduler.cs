@@ -1,4 +1,5 @@
 using KvCache.Blocks;
+using KvCache.Tiers;
 
 namespace KvCache.Scheduling;
 
@@ -37,6 +38,15 @@ namespace KvCache.Scheduling;
 /// chunked prefill a returning request computes everything it holds in one step, so a request that could hold
 /// more than the token budget is refused too, as vLLM refuses to start when "max_num_batched_tokens ... is
 /// smaller than max_model_len" with chunked prefill off.
+/// With swap, as in vLLM V0's swap mode, the victim's blocks are copied to CPU memory instead, if the swap space
+/// has room for all of them, and the victim waits in the swapped queue with everything it computed. Swapped
+/// requests are tried before new ones, in order, as V0 does with chunked prefill; if the first cannot resume, new
+/// requests can still start behind it, as in V0. None resume and none start in a step that pre-empted: V0 skips only
+/// the swap-in then, and keeping V1's rule for new requests too is a choice of this project, so both modes admit
+/// the same way. A resuming request reuses what the GPU still holds of it and copies back the rest. When the swap space
+/// is full V0 stops the engine; here the victim is recomputed instead (a choice of this project, counted as a
+/// pre-emption that is not a swap). Copies both ways are charged by the cost model. Swap runs on the GPU cache
+/// alone, as V0's did.
 /// One gap from vLLM is known. A returning request found whole leaves its last key out, and the blocks after it
 /// then stay private, so if it is pre-empted a second time it can't find them. vLLM keeps caching them.
 /// A run where nothing can move, once nothing is left to arrive, stops with an error.
@@ -55,7 +65,9 @@ public sealed class Scheduler
     private readonly SchedulerOptions _options;
     private readonly List<SimRequest> _waiting = [];
     private readonly List<SimRequest> _running = [];
+    private readonly List<SimRequest> _swapped = [];
     private readonly Dictionary<long, int> _held = [];
+    private int _swapUsed;
     private long _step;
 
     public Scheduler(IGrowableBlockManager cache, CostModel cost, SchedulerOptions options)
@@ -63,6 +75,8 @@ public sealed class Scheduler
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(cost);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.Preemption == PreemptionMode.Swap && cache is TieredCache)
+            throw new ArgumentException("Swap runs on the GPU cache alone, as V0's did; with tiers a block could be both swapped and loaded.", nameof(cache));
         _cache = cache;
         _cost = cost;
         _options = options;
@@ -87,21 +101,22 @@ public sealed class Scheduler
                 throw new ArgumentException("Requests must be given in arrival order.", nameof(requests));
             // At most prompt plus output minus one tokens get KV, in this many blocks.
             int most = all[i].BlocksFor(all[i].PromptTokens + all[i].OutputTokens - 1);
-            if (_options.Preemption == PreemptionMode.Recompute && most > _cache.Capacity)
+            bool canRecompute = _options.Preemption != PreemptionMode.None;
+            if (canRecompute && most > _cache.Capacity)
                 throw new ArgumentException($"Request {all[i].Id} needs up to {most} blocks; the cache has {_cache.Capacity}.", nameof(requests));
             // Without chunking a returning request may have to compute everything it holds in one step.
             int longest = all[i].PromptTokens + all[i].OutputTokens - 1;
-            if (_options.Preemption == PreemptionMode.Recompute && !_options.ChunkedPrefill && longest > _options.TokenBudget)
+            if (canRecompute && !_options.ChunkedPrefill && longest > _options.TokenBudget)
                 throw new ArgumentException($"Request {all[i].Id} may need {longest} tokens in one step; the budget is {_options.TokenBudget}.", nameof(requests));
         }
 
         int next = 0;
-        while (next < all.Count || _waiting.Count > 0 || _running.Count > 0)
+        while (next < all.Count || _waiting.Count > 0 || _running.Count > 0 || _swapped.Count > 0)
         {
             while (next < all.Count && all[next].ArrivalMs <= ClockMs)
                 _waiting.Add(all[next++]);
 
-            if (_running.Count == 0 && _waiting.Count == 0)
+            if (_running.Count == 0 && _waiting.Count == 0 && _swapped.Count == 0)
             {
                 if (all[next].ArrivalMs <= ClockMs)
                     throw new InvalidOperationException("An arrival due now was not queued; the clock would not move.");
@@ -115,7 +130,7 @@ public sealed class Scheduler
             // Nothing could run. A later arrival may still run, so wait for it. With nothing left to arrive this is stuck.
             if (next == all.Count)
                 throw new InvalidOperationException(
-                    $"At {ClockMs} ms no request can make progress: {_running.Count} running, {_waiting.Count} waiting.");
+                    $"At {ClockMs} ms no request can make progress: {_running.Count} running, {_waiting.Count} waiting, {_swapped.Count} swapped.");
             ClockMs = Math.Max(ClockMs, all[next].ArrivalMs);
         }
         return all;
@@ -130,7 +145,7 @@ public sealed class Scheduler
         int copies = 0;
 
         int waitedForBlocks = 0;
-        int preempted = 0;
+        int preempted = 0, swappedOut = 0, swappedIn = 0;
         for (int i = 0; i < _running.Count; i++)
         {
             var r = _running[i];
@@ -159,7 +174,17 @@ public sealed class Scheduler
                 do
                 {
                     victim = _running[^1];
-                    Preempt(victim);
+                    int held = _held[victim.Id];
+                    if (_options.Preemption == PreemptionMode.Swap && _swapUsed + held <= _options.SwapBlocks)
+                    {
+                        SwapOut(victim, held);
+                        copies += held;
+                        swappedOut++;
+                    }
+                    else
+                    {
+                        Preempt(victim);
+                    }
                     preempted++;
                 }
                 while (victim != r && !_cache.TryGrow(r.Id, more));
@@ -172,13 +197,54 @@ public sealed class Scheduler
             scheduled.Add((r, tokens));
         }
 
+        // Swapped requests are tried before new ones, as in vLLM V0 with chunked prefill ("3. schedule swapped
+        // request. 4. schedule new prefill"), and none in a step that pre-empted ("If preemption happens, it means
+        // we don't have space for swap-in"). Each copies back the blocks
+        // the GPU no longer has, reuses the ones it still has, and takes new blocks for what it computes now.
+        while (waitedForBlocks == 0 && preempted == 0 && _swapped.Count > 0 && _running.Count < _options.MaxRunning)
+        {
+            var r = _swapped[0];
+            int held = r.PromptTokens + r.GeneratedTokens;
+            IReadOnlyList<ulong> keys = r.BlockKeys(r.MostFullBlocks);
+            int onGpu = _cache.Lookup(keys).OnGpu;
+            if (onGpu * r.BlockSize >= held)
+            {
+                keys = keys.Take((held - 1) / r.BlockSize).ToArray();
+                onGpu = _cache.Lookup(keys).OnGpu;
+            }
+            // The GPU may hold more of the request than it swapped out: another request with the same prompt may
+            // have computed it since. Those blocks are reused, and only blocks the GPU lacks are copied back.
+            int ready = Math.Max(r.ComputedTokens, onGpu * r.BlockSize);
+            int copyBack = onGpu * r.BlockSize >= r.ComputedTokens ? 0 : r.BlocksFor(r.ComputedTokens) - onGpu;
+            int tokens = held - ready;
+            if (_options.ChunkedPrefill)
+                tokens = Math.Min(tokens, budget);
+            if (tokens == 0 || tokens > budget)
+                break;
+            int blocks = r.BlocksFor(ready + tokens);
+            if (_cache.TryStart(r.Id, keys, blocks - onGpu) is null)
+                break;
+
+            _swapped.RemoveAt(0);
+            _swapUsed -= r.BlocksFor(r.ComputedTokens);
+            _running.Add(r);
+            _held[r.Id] = blocks;
+            r.State = RequestState.Running;
+            r.ComputedTokens = ready;
+            budget -= tokens;
+            context += ready;
+            copies += copyBack;
+            swappedIn++;
+            scheduled.Add((r, tokens));
+        }
+
         while (waitedForBlocks == 0 && preempted == 0 && _waiting.Count > 0 && _running.Count < _options.MaxRunning)
         {
             var r = _waiting[0];
             // A returning request holds its prompt and the tokens it wrote. With recompute its keys run on past the
             // prompt, so the blocks it filled can be found, and blocks it fills from now on are cached.
             int held = r.PromptTokens + r.GeneratedTokens;
-            IReadOnlyList<ulong> keys = _options.Preemption == PreemptionMode.Recompute ? r.BlockKeys(r.MostFullBlocks) : r.PromptKeys;
+            IReadOnlyList<ulong> keys = _options.Preemption != PreemptionMode.None ? r.BlockKeys(r.MostFullBlocks) : r.PromptKeys;
             var found = _cache.Lookup(keys);
             if ((found.OnGpu + found.Loadable) * r.BlockSize >= held)
             {
@@ -217,7 +283,8 @@ public sealed class Scheduler
 
         double start = ClockMs;
         ClockMs += _cost.StepMs(batched, context, copies, _cache.BlockSize);
-        OnStep?.Invoke(new StepRecord(_step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks, preempted));
+        OnStep?.Invoke(new StepRecord(
+            _step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks, preempted, swappedOut, swappedIn));
 
         foreach (var (r, tokens) in scheduled)
         {
@@ -248,5 +315,20 @@ public sealed class Scheduler
         _running.Remove(r);
         r.PreemptForRecompute();
         _waiting.Insert(0, r);
+    }
+
+    /// <summary>
+    /// A swap pre-emption, as vLLM V0's: every block the request holds is copied to CPU memory, and the GPU blocks
+    /// are released, keeping the full ones cached, so on return the ones still there need no copy. The request
+    /// waits at the back of the swapped queue, as V0's "self.swapped.extend(running_scheduled.swapped_out)".
+    /// </summary>
+    private void SwapOut(SimRequest r, int held)
+    {
+        _cache.Release(r.Id, r.ComputedTokens / r.BlockSize);
+        _held.Remove(r.Id);
+        _running.Remove(r);
+        r.PreemptForSwap();
+        _swapped.Add(r);
+        _swapUsed += held;
     }
 }

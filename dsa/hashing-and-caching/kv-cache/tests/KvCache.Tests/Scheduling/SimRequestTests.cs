@@ -163,6 +163,27 @@ public class SimRequestTests
     }
 
     [Fact]
+    public void A_swap_preemption_keeps_what_was_computed()
+    {
+        var r = Small(id: 5);
+        r.State = RequestState.Running;
+        r.GeneratedTokens = 3;
+        r.ComputedTokens = 12;
+
+        r.PreemptForSwap();
+
+        Assert.Equal(RequestState.Swapped, r.State);
+        Assert.Equal((12, 3, 1, 1), (r.ComputedTokens, r.GeneratedTokens, r.Preemptions, r.SwapOuts));
+        Assert.Equal(1, r.TokensToCompute);
+        Assert.Throws<InvalidOperationException>(() => r.PreemptForSwap());
+
+        // A recompute pre-emption counts as a pre-emption but not as a swap.
+        r.State = RequestState.Running;
+        r.PreemptForRecompute();
+        Assert.Equal((2, 1), (r.Preemptions, r.SwapOuts));
+    }
+
+    [Fact]
     public void A_trace_request_that_does_not_add_up_is_refused()
     {
         // Output larger than the tokens outside full blocks.
