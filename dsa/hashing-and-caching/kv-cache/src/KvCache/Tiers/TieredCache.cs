@@ -50,6 +50,9 @@ public sealed class TieredCache : IGrowableBlockManager
     private readonly LruKeySet _cpu;
     private readonly HashSet<ulong> _disk = [];
     private readonly Dictionary<long, Queue<ulong>> _keysLeft = [];
+
+    // Per running request, its GPU hits plus the blocks it loaded at the start: all full, never to be forgotten.
+    private readonly Dictionary<long, int> _fullAtStart = [];
     private TierStats _tiers = new();
 
     public TieredCache(int gpuCapacity, int blockSize, IEvictionPolicy policy, int cpuCapacity)
@@ -132,6 +135,23 @@ public sealed class TieredCache : IGrowableBlockManager
     {
         _gpu.Release(request);
         _keysLeft.Remove(request);
+        _fullAtStart.Remove(request);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Blocks loaded at the start are full, so <paramref name="keepBlocks"/> must cover them as well as the GPU
+    /// hits. A forgotten block is emptied, not evicted, so its key doesn't move down. Any lower-tier copy of that
+    /// key was dropped when the block was taken, so the key is gone from every tier.
+    /// </remarks>
+    public void Release(long request, int keepBlocks)
+    {
+        if (_fullAtStart.TryGetValue(request, out int full) && keepBlocks < full)
+            throw new ArgumentOutOfRangeException(nameof(keepBlocks), keepBlocks,
+                $"Request {request} reused or loaded {full} blocks.");
+        _gpu.Release(request, keepBlocks);
+        _keysLeft.Remove(request);
+        _fullAtStart.Remove(request);
     }
 
     private Admission? Start(long request, IReadOnlyList<ulong> keys, Func<Admission?> startOnGpu)
@@ -154,6 +174,7 @@ public sealed class TieredCache : IGrowableBlockManager
         var (toCpu, toDisk, droppedEvicted) = MoveEvictedDown();
         if (gpuHits + taken < keys.Count)
             _keysLeft[request] = new Queue<ulong>(keys.Skip(gpuHits + taken));
+        _fullAtStart[request] = got.HitBlocks + loadedCount;
 
         _tiers = _tiers with
         {
@@ -244,6 +265,8 @@ public sealed class TieredCache : IGrowableBlockManager
         public void OnKept(int block, ulong key) => inner.OnKept(block, key);
 
         public void OnReused(int block) => inner.OnReused(block);
+
+        public void OnForgotten(ulong key) => inner.OnForgotten(key);
 
         public bool TryEvict(out int block, out ulong key)
         {

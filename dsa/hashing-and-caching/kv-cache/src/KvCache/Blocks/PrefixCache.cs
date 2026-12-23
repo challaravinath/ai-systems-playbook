@@ -21,6 +21,9 @@ namespace KvCache.Blocks;
 /// request's deepest block goes first and its first block last.</item>
 /// <item>A request can also start with only part of its blocks and grow later (<see cref="IGrowableBlockManager"/>).
 /// <see cref="TryAdmit"/> is a start that takes every block at once.</item>
+/// <item>A request that stops early can be released with the count of its blocks fully computed. Its later
+/// cached blocks lose their keys and are emptied, since vLLM caches only full blocks. The policy hears of each
+/// through OnForgotten.</item>
 /// </list>
 /// </para>
 /// </summary>
@@ -132,7 +135,7 @@ public sealed class PrefixCache : IGrowableBlockManager
         }
 
         // Commit. Hits are taken first, so the evictions below can never take a block this request reuses.
-        var holding = new Holding(fullBlockKeys.Skip(hits));
+        var holding = new Holding(fullBlockKeys.Skip(hits)) { Hits = hits };
         for (int i = 0; i < hits; i++)
         {
             ulong key = fullBlockKeys[i];
@@ -143,6 +146,7 @@ public sealed class PrefixCache : IGrowableBlockManager
             if (wasKept)
                 _policy.OnReused(block);
             holding.Cached.Add(block);
+            holding.InOrder.Add(block);
         }
 
         var (misses, privateBlocks, evictions) = TakeNext(holding, (int)needed);
@@ -168,7 +172,9 @@ public sealed class PrefixCache : IGrowableBlockManager
         {
             if (!holding.KeysLeft.TryDequeue(out ulong key))
             {
-                holding.Private.Add(TakeBlock(ref evictions));
+                int own = TakeBlock(ref evictions);
+                holding.Private.Add(own);
+                holding.InOrder.Add(own);
                 privateBlocks++;
                 continue;
             }
@@ -187,6 +193,7 @@ public sealed class PrefixCache : IGrowableBlockManager
             {
                 holding.Private.Add(block);
             }
+            holding.InOrder.Add(block);
             misses++;
         }
         return (misses, privateBlocks, evictions);
@@ -196,7 +203,39 @@ public sealed class PrefixCache : IGrowableBlockManager
     {
         if (!_requests.Remove(request, out var holding))
             throw new KeyNotFoundException($"Request {request} isn't admitted.");
+        ReleaseBlocks(holding);
+    }
 
+    /// <inheritdoc/>
+    public void Release(long request, int keepBlocks)
+    {
+        if (!_requests.TryGetValue(request, out var holding))
+            throw new KeyNotFoundException($"Request {request} isn't admitted.");
+        if (keepBlocks < holding.Hits || keepBlocks > holding.InOrder.Count)
+            throw new ArgumentOutOfRangeException(nameof(keepBlocks), keepBlocks,
+                $"Request {request} reused {holding.Hits} blocks and holds {holding.InOrder.Count}.");
+
+        // Private blocks have no key, so these are the request's own cached blocks past the count.
+        var forget = holding.InOrder.Skip(keepBlocks).Where(_keyOf.ContainsKey).ToList();
+        if (forget.Any(block => _pool.RefCount(block) > 1))
+            throw new InvalidOperationException(
+                $"Request {request} shares a block past {keepBlocks}. Another request reused it, so it can't be forgotten.");
+
+        _requests.Remove(request);
+        foreach (int block in forget)
+        {
+            ulong key = _keyOf[block];
+            _blockOf.Remove(key);
+            _keyOf.Remove(block);
+            _policy.OnForgotten(key);
+            holding.Cached.Remove(block);
+            holding.Private.Add(block);
+        }
+        ReleaseBlocks(holding);
+    }
+
+    private void ReleaseBlocks(Holding holding)
+    {
         foreach (int block in holding.Private)
         {
             _pool.Release(block);
@@ -231,6 +270,11 @@ public sealed class PrefixCache : IGrowableBlockManager
     {
         public List<int> Cached { get; } = [];
         public List<int> Private { get; } = [];
+
+        /// <summary>Every block the request holds, in prompt order: its cached prefix, then each block taken.</summary>
+        public List<int> InOrder { get; } = [];
+
+        public int Hits { get; init; }
 
         /// <summary>Prompt keys after the cached prefix that have no block yet.</summary>
         public Queue<ulong> KeysLeft { get; } = new(keysLeft);
