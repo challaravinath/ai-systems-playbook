@@ -18,6 +18,9 @@ namespace KvCache.Tests.Scheduling;
 /// waiting ones, reusing what the GPU holds and copying back the rest. The swap lines follow the scheduler's
 /// closely, so the hand-worked swap tests in SchedulerTests are what check that rule; the comparison checks that
 /// it holds step by step on the plain cache.
+/// Cancellations, given as (job, time), take effect at the top of the first loop turn at or after their time, after
+/// the arrivals due: a waiting job leaves the queue, a running one gives its blocks back keeping only the full ones
+/// it computed, a swapped one frees its swap space, and a finished or already cancelled one is skipped.
 /// </summary>
 internal sealed class ReferenceScheduler(
     int capacity, int blockSize, CostModel cost, int budget, int maxRunning, bool chunked, PreemptionMode mode, int swapBlocks = 0)
@@ -38,6 +41,7 @@ internal sealed class ReferenceScheduler(
         public double? Finish;
         public int Preemptions;
         public int SwapOuts;
+        public double? Cancelled;
     }
 
     internal readonly record struct Step(
@@ -63,10 +67,14 @@ internal sealed class ReferenceScheduler(
     /// </summary>
     public int EarlyHits { get; private set; }
 
+    /// <summary>Cancellations that took effect, by where the job was: waiting, running, swapped.</summary>
+    public (int Waiting, int Running, int Swapped) CancelledFrom { get; private set; }
+
     private int BlocksFor(int tokens) => tokens / blockSize + (tokens % blockSize == 0 ? 0 : 1);
 
-    public List<Job> Run(List<Job> jobs)
+    public List<Job> Run(List<Job> jobs, List<(long Id, double At)>? cancels = null)
     {
+        var pending = (cancels ?? []).OrderBy(c => c.At).ToList();
         var notArrived = new List<Job>(jobs);
         var waiting = new List<Job>();
         var running = new List<Job>();
@@ -74,15 +82,44 @@ internal sealed class ReferenceScheduler(
         int swapUsed = 0;
         double clock = 0;
 
+        // A broken loop throws after this many turns instead of running on: a test's time limit fails the test
+        // but can't stop the loop, which keeps using the test host's memory.
+        int turns = 0;
         while (notArrived.Count + waiting.Count + running.Count + swapped.Count > 0)
         {
+            if (++turns > 1_000_000)
+                throw new InvalidOperationException("the reference loop ran a million turns");
             foreach (var j in notArrived.Where(j => j.Arrival <= clock).ToList())
             {
                 waiting.Add(j);
                 notArrived.Remove(j);
             }
+            foreach (var c in pending.Where(c => c.At <= clock).ToList())
+            {
+                pending.Remove(c);
+                var j = jobs.Single(j => j.Id == c.Id);
+                var (w, r, s) = CancelledFrom;
+                if (waiting.Remove(j))
+                    w++;
+                else if (running.Remove(j))
+                {
+                    _cache.Release(j.Id, j.Computed / blockSize);
+                    r++;
+                }
+                else if (swapped.Remove(j))
+                {
+                    swapUsed -= BlocksFor(j.Computed);
+                    s++;
+                }
+                else
+                    continue;
+                CancelledFrom = (w, r, s);
+                j.Cancelled = clock;
+            }
             if (running.Count == 0 && waiting.Count == 0 && swapped.Count == 0)
             {
+                if (notArrived.Count == 0)
+                    break;
                 clock = notArrived[0].Arrival;
                 continue;
             }
@@ -247,9 +284,12 @@ internal sealed class ReferenceScheduler(
                 continue;
             if (batched == 0 && copies == 0)
             {
-                if (notArrived.Count == 0)
+                // Wait for the next arrival or cancellation, whichever comes first.
+                if (notArrived.Count == 0 && pending.Count == 0)
                     throw new InvalidOperationException("stuck");
-                clock = Math.Max(clock, notArrived[0].Arrival);
+                double wake = Math.Min(notArrived.Count > 0 ? notArrived[0].Arrival : double.PositiveInfinity,
+                    pending.Count > 0 ? pending[0].At : double.PositiveInfinity);
+                clock = Math.Max(clock, wake);
                 continue;
             }
 
