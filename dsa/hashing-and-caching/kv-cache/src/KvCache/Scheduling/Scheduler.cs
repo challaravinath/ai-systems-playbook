@@ -88,10 +88,26 @@ public sealed class Scheduler
     /// <summary>Called after every step, in order.</summary>
     public Action<StepRecord>? OnStep { get; init; }
 
+    /// <summary>Blocks of swap space in use now.</summary>
+    public int SwapBlocksUsed => _swapUsed;
+
     /// <summary>Runs requests, given in arrival order, until every one has finished. Returns them.</summary>
-    public IReadOnlyList<SimRequest> Run(IEnumerable<SimRequest> requests)
+    public IReadOnlyList<SimRequest> Run(IEnumerable<SimRequest> requests) => Run(requests, []);
+
+    /// <summary>
+    /// Runs requests, given in arrival order, until every one has finished or been cancelled. Returns them.
+    /// A cancellation takes effect at the start of the first step at or after its time, after the arrivals due by
+    /// then, as vLLM's finish_requests runs between steps. Its request leaves whichever queue it is in; a running
+    /// request's blocks go back with the full ones it computed kept cached, as vLLM frees an aborted request's
+    /// blocks into the prefix cache, and a swapped one's swap space is freed. A cancellation for a request that has
+    /// finished or was already cancelled is skipped, as in vLLM. A cancellation naming a request not in the run, with a
+    /// time that isn't finite, or before its request arrives (a client can't cancel what it hasn't sent) throws
+    /// ArgumentException before anything runs. The request records the time the cancellation took effect.
+    /// </summary>
+    public IReadOnlyList<SimRequest> Run(IEnumerable<SimRequest> requests, IEnumerable<Cancellation> cancellations)
     {
         ArgumentNullException.ThrowIfNull(requests);
+        ArgumentNullException.ThrowIfNull(cancellations);
         var all = requests.ToList();
         for (int i = 0; i < all.Count; i++)
         {
@@ -110,14 +126,28 @@ public sealed class Scheduler
                 throw new ArgumentException($"Request {all[i].Id} may need {longest} tokens in one step; the budget is {_options.TokenBudget}.", nameof(requests));
         }
 
-        int next = 0;
+        var byId = all.ToDictionary(r => r.Id);
+        var cancels = cancellations.OrderBy(c => c.AtMs).ToList();
+        foreach (var c in cancels)
+        {
+            if (!byId.TryGetValue(c.RequestId, out var r))
+                throw new ArgumentException($"A cancellation names request {c.RequestId}, which isn't in the run.", nameof(cancellations));
+            if (!double.IsFinite(c.AtMs) || c.AtMs < r.ArrivalMs)
+                throw new ArgumentException($"Request {r.Id} arrives at {r.ArrivalMs} ms and can't be cancelled at {c.AtMs} ms.", nameof(cancellations));
+        }
+
+        int next = 0, nextCancel = 0;
         while (next < all.Count || _waiting.Count > 0 || _running.Count > 0 || _swapped.Count > 0)
         {
             while (next < all.Count && all[next].ArrivalMs <= ClockMs)
                 _waiting.Add(all[next++]);
+            while (nextCancel < cancels.Count && cancels[nextCancel].AtMs <= ClockMs)
+                Cancel(byId[cancels[nextCancel++].RequestId]);
 
             if (_running.Count == 0 && _waiting.Count == 0 && _swapped.Count == 0)
             {
+                if (next == all.Count)
+                    break;
                 if (all[next].ArrivalMs <= ClockMs)
                     throw new InvalidOperationException("An arrival due now was not queued; the clock would not move.");
                 ClockMs = all[next].ArrivalMs;
@@ -127,11 +157,15 @@ public sealed class Scheduler
             if (Step())
                 continue;
 
-            // Nothing could run. A later arrival may still run, so wait for it. With nothing left to arrive this is stuck.
-            if (next == all.Count)
+            // Nothing could run. A later arrival may still run, or a cancellation free blocks, so wait for whichever
+            // comes first. With neither left this is stuck.
+            double wake = Math.Min(
+                next < all.Count ? all[next].ArrivalMs : double.PositiveInfinity,
+                nextCancel < cancels.Count ? cancels[nextCancel].AtMs : double.PositiveInfinity);
+            if (double.IsPositiveInfinity(wake))
                 throw new InvalidOperationException(
                     $"At {ClockMs} ms no request can make progress: {_running.Count} running, {_waiting.Count} waiting, {_swapped.Count} swapped.");
-            ClockMs = Math.Max(ClockMs, all[next].ArrivalMs);
+            ClockMs = Math.Max(ClockMs, wake);
         }
         return all;
     }
@@ -302,6 +336,28 @@ public sealed class Scheduler
             _running.Remove(r);
         }
         return true;
+    }
+
+    private void Cancel(SimRequest r)
+    {
+        switch (r.State)
+        {
+            case RequestState.Waiting:
+                _waiting.Remove(r);
+                break;
+            case RequestState.Running:
+                _cache.Release(r.Id, r.ComputedTokens / r.BlockSize);
+                _held.Remove(r.Id);
+                _running.Remove(r);
+                break;
+            case RequestState.Swapped:
+                _swapped.Remove(r);
+                _swapUsed -= r.BlocksFor(r.ComputedTokens);
+                break;
+            default:
+                return;
+        }
+        r.Cancel(ClockMs);
     }
 
     /// <summary>
