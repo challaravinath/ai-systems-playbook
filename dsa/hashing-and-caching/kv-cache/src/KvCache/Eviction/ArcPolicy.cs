@@ -191,6 +191,20 @@ public sealed class ArcPolicy : IEvictionPolicy
         return true;
     }
 
+    /// <summary>
+    /// Drops a cached key whose block was never fully computed, with no ghost: the block never held its page, so
+    /// there is nothing to remember. The access already counted, so p stays as it is. Figure 4 has no such case.
+    /// </summary>
+    public void OnForgotten(ulong key)
+    {
+        Arrive();
+        if (!_entries.TryGetValue(key, out var entry) || entry.Place is not (Place.T1 or Place.T2))
+            throw new InvalidOperationException($"Key {key} isn't cached here.");
+        if (entry.Block >= 0)
+            throw new InvalidOperationException($"Key {key} is kept, not in use.");
+        DropGhost(entry);
+    }
+
     private void WaitForBlock(Entry entry, Place place, bool fromB2)
     {
         Unlink(entry);
@@ -237,6 +251,7 @@ public sealed class ArcPolicy : IEvictionPolicy
         entry.Node = list.AddLast(entry);
     }
 
+    // Removes an entry from its list and from the directory.
     private void DropGhost(Entry entry)
     {
         Unlink(entry);

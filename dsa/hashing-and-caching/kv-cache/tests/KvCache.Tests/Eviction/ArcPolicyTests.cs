@@ -6,6 +6,70 @@ namespace KvCache.Tests.Eviction;
 
 public class ArcPolicyTests
 {
+    [Fact]
+    public void A_forgotten_key_leaves_with_no_ghost_and_a_later_miss_of_it_is_new()
+    {
+        var arc = new ArcPolicy(capacity: 4);
+        arc.OnAccess(1, hit: false);
+        arc.OnAccess(2, hit: false);
+
+        // Key 2 is still waiting for its block; it joins T1 and is dropped.
+        arc.OnForgotten(2);
+
+        Assert.Equal([1UL], arc.CachedKeys);
+        Assert.Equal((1, 0, 0, 0), arc.Sizes);
+        Assert.Equal(0, arc.Target);
+
+        // Case IV, into T1. Left behind, key 2 would have been a Case I repeat, into T2.
+        arc.OnAccess(2, hit: false);
+        Assert.Equal((2, 0, 0, 0), arc.Sizes);
+    }
+
+    [Fact]
+    public void A_forgotten_key_bound_for_T2_leaves_too_and_p_stays()
+    {
+        // The hand-worked trace up to 4 leaves key 3 in B1. A miss on it is Case II: p goes up, 3 heads for T2.
+        var arc = new ArcPolicy(capacity: 2);
+        var pages = new PageCache(2, arc);
+        foreach (ulong key in new ulong[] { 1, 2, 3, 2, 4 })
+            pages.Access(key);
+        arc.OnAccess(3, hit: false);
+        Assert.Equal((1, 2, 0, 0), arc.Sizes);
+        Assert.Equal(1, arc.Target);
+
+        arc.OnForgotten(3);
+
+        Assert.DoesNotContain(3UL, arc.CachedKeys);
+        Assert.Equal((1, 1, 0, 0), arc.Sizes);
+        Assert.Equal(1, arc.Target);
+    }
+
+    [Fact]
+    public void Only_a_cached_key_in_use_can_be_forgotten()
+    {
+        var arc = new ArcPolicy(capacity: 2);
+        arc.OnAccess(1, hit: false);
+        arc.OnKept(block: 0, key: 1);
+        arc.OnAccess(2, hit: false);
+        arc.OnKept(block: 1, key: 2);
+        arc.OnAccess(3, hit: false);
+        Assert.True(arc.TryEvict(out _, out ulong ghost));
+
+        Assert.Throws<InvalidOperationException>(() => arc.OnForgotten(9));
+        Assert.Throws<InvalidOperationException>(() => arc.OnForgotten(2));
+        Assert.Throws<InvalidOperationException>(() => arc.OnForgotten(ghost));
+
+        // A real ghost: the hand-worked trace up to 4 leaves key 3 in B1.
+        var traced = new ArcPolicy(capacity: 2);
+        var pages = new PageCache(2, traced);
+        foreach (ulong key in new ulong[] { 1, 2, 3, 2, 4 })
+            pages.Access(key);
+        Assert.Equal(1, traced.Sizes.B1);
+        Assert.Throws<InvalidOperationException>(() => traced.OnForgotten(3));
+        IEvictionPolicy lru = new LruPolicy();
+        lru.OnForgotten(9);
+    }
+
     /// <summary>
     /// Worked by hand from Figure 4 with c = 2, accesses 1 2 3 2 4 3 2.
     /// 3 finds T1 = [1, 2] full and B1 empty (Case IV A), so 1 is evicted with no ghost.
