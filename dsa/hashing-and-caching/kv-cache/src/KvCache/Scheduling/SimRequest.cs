@@ -51,14 +51,27 @@ public sealed class SimRequest
 
     public int BlockSize { get; }
 
-    public RequestState State { get; set; } = RequestState.Waiting;
+    /// <summary>Where the request is. A cancelled request stays cancelled.</summary>
+    public RequestState State
+    {
+        get => _state;
+        set
+        {
+            ThrowIfCancelled();
+            _state = value;
+        }
+    }
 
-    /// <summary>Tokens whose KV is on the GPU now, whether computed, reused from the cache or loaded from a lower tier.</summary>
+    /// <summary>
+    /// Tokens whose KV is on the GPU now, whether computed, reused from the cache or loaded from a lower tier. After a
+    /// cancellation it is what the request had computed when cancelled; its blocks are gone by then.
+    /// </summary>
     public int ComputedTokens
     {
         get => _computed;
         set
         {
+            ThrowIfCancelled();
             if (value < 0 || value > PromptTokens + GeneratedTokens)
                 throw new InvalidOperationException($"Request {Id} can't have {value} computed tokens out of {PromptTokens + GeneratedTokens}.");
             _computed = value;
@@ -70,14 +83,23 @@ public sealed class SimRequest
         get => _generated;
         set
         {
+            ThrowIfCancelled();
             if (value < 0 || value > OutputTokens)
                 throw new InvalidOperationException($"Request {Id} can't have {value} generated tokens out of {OutputTokens}.");
             _generated = value;
         }
     }
 
+    private RequestState _state = RequestState.Waiting;
     private int _computed;
     private int _generated;
+
+    // A cancelled request is out of every queue; one the scheduler still moves is a bug.
+    private void ThrowIfCancelled()
+    {
+        if (_state == RequestState.Cancelled)
+            throw new InvalidOperationException($"Request {Id} was cancelled.");
+    }
 
     /// <summary>Times the request was pre-empted, by recompute or by swap.</summary>
     public int Preemptions { get; set; }
@@ -89,6 +111,9 @@ public sealed class SimRequest
     public double? FirstTokenMs { get; set; }
 
     public double? FinishMs { get; set; }
+
+    /// <summary>Simulated time the request was cancelled, in milliseconds, if it was.</summary>
+    public double? CancelledMs { get; private set; }
 
     /// <summary>Tokens held so far whose KV isn't on the GPU yet.</summary>
     public int TokensToCompute => PromptTokens + GeneratedTokens - ComputedTokens;
@@ -155,6 +180,23 @@ public sealed class SimRequest
         State = RequestState.Swapped;
         Preemptions++;
         SwapOuts++;
+    }
+
+    /// <summary>
+    /// A cancellation, as vLLM's finish_requests with FINISHED_ABORTED ("the API server can abort a request when the
+    /// client disconnects"). The request keeps what it computed and wrote, for counting (TokensToCompute then means
+    /// nothing: it will never compute again), and nothing can move it after. Only a waiting, running or
+    /// swapped request can be cancelled, and not before it arrived: vLLM skips an abort for a request it doesn't know
+    /// or that has finished, and the scheduler skips those before calling this.
+    /// </summary>
+    public void Cancel(double atMs)
+    {
+        if (!double.IsFinite(atMs) || atMs < ArrivalMs)
+            throw new ArgumentOutOfRangeException(nameof(atMs), atMs, $"Request {Id} arrives at {ArrivalMs} ms.");
+        if (State is not (RequestState.Waiting or RequestState.Running or RequestState.Swapped))
+            throw new InvalidOperationException($"Request {Id} is {State}; only a waiting, running or swapped request can be cancelled.");
+        _state = RequestState.Cancelled;
+        CancelledMs = atMs;
     }
 
     /// <summary>
