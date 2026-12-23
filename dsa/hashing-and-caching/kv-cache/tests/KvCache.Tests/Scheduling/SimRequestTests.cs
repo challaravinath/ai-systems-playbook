@@ -183,6 +183,58 @@ public class SimRequestTests
         Assert.Equal((2, 1), (r.Preemptions, r.SwapOuts));
     }
 
+    [Theory]
+    [InlineData(RequestState.Waiting)]
+    [InlineData(RequestState.Running)]
+    [InlineData(RequestState.Swapped)]
+    public void A_cancelled_request_keeps_what_it_did_and_records_when(RequestState from)
+    {
+        var r = Small(id: 5);
+        r.State = from;
+        r.GeneratedTokens = 3;
+        r.ComputedTokens = 12;
+
+        r.Cancel(atMs: 50.5);
+
+        Assert.Equal(RequestState.Cancelled, r.State);
+        Assert.Equal(50.5, r.CancelledMs);
+        Assert.Equal((12, 3, 0), (r.ComputedTokens, r.GeneratedTokens, r.Preemptions));
+        Assert.Null(r.FinishMs);
+
+        // Nothing moves it after: the scheduler must have taken it out of every queue.
+        Assert.Throws<InvalidOperationException>(() => r.State = RequestState.Running);
+        Assert.Throws<InvalidOperationException>(() => r.ComputedTokens = 13);
+        Assert.Throws<InvalidOperationException>(() => r.GeneratedTokens = 4);
+        Assert.Equal((RequestState.Cancelled, 12, 3), (r.State, r.ComputedTokens, r.GeneratedTokens));
+    }
+
+    [Fact]
+    public void Only_a_live_request_can_be_cancelled_and_not_before_it_arrives()
+    {
+        var r = SimRequest.From(5, Trace(1100, 9, 1, 2), blockSize: 512);
+        Assert.Null(r.CancelledMs);
+
+        // Arrival is 42 ms. A client can't cancel what it hasn't sent; vLLM skips an abort for a request it doesn't know.
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.Cancel(41.9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.Cancel(double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.Cancel(double.PositiveInfinity));
+        Assert.Equal(RequestState.Waiting, r.State);
+        r.Cancel(42);
+        Assert.Equal(42, r.CancelledMs);
+
+        // Twice is an error, and so is cancelling a finished request; the scheduler skips those, as vLLM does.
+        Assert.Throws<InvalidOperationException>(() => r.Cancel(60));
+        Assert.Equal(42, r.CancelledMs);
+        var done = SimRequest.From(6, Trace(1100, 9, 1, 2), blockSize: 512);
+        done.State = RequestState.Finished;
+        Assert.Throws<InvalidOperationException>(() => done.Cancel(60));
+        Assert.Equal(RequestState.Finished, done.State);
+
+        // A cancelled request can't be pre-empted either.
+        Assert.Throws<InvalidOperationException>(() => r.PreemptForRecompute());
+        Assert.Throws<InvalidOperationException>(() => r.PreemptForSwap());
+    }
+
     [Fact]
     public void A_trace_request_that_does_not_add_up_is_refused()
     {
