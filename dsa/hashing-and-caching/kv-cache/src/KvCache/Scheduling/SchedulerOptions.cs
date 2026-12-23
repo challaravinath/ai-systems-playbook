@@ -63,6 +63,12 @@ public sealed record SchedulerOptions
 }
 
 /// <summary>
+/// A request cancelled from outside, as when a client disconnects: it takes effect at the start of the first step
+/// at or after <see cref="AtMs"/>, as vLLM handles aborts between steps.
+/// </summary>
+public readonly record struct Cancellation(long RequestId, double AtMs);
+
+/// <summary>
 /// One step of a run. <see cref="ContextTokens"/> is the earlier context whose KV the step read, summed over the
 /// requests it computed. <see cref="Running"/> and <see cref="Waiting"/> are counted after admissions, before any
 /// request finished. <see cref="WaitedForBlocks"/> counts running requests that couldn't get a block this step,

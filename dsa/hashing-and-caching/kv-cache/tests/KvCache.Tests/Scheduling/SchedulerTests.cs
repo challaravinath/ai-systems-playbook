@@ -539,6 +539,220 @@ public class SchedulerTests
         Assert.All(steps, s => Assert.Equal(0, s.WaitedForBlocks));
     }
 
+    // A run with cancellations given to Run.
+    private static void RunWithin(Scheduler scheduler, List<SimRequest> requests, params Cancellation[] cancels) =>
+        Assert.True(Task.Run(() => scheduler.Run(requests, cancels)).Wait(TimeSpan.FromSeconds(20)), "the run hung");
+
+    /// <summary>
+    /// b waits behind a (at most 1 running) and is cancelled the moment both arrive, so only a runs. A cancel is
+    /// applied after the arrivals due at the same time.
+    /// </summary>
+    [Fact]
+    public void A_waiting_request_cancelled_never_runs()
+    {
+        var (scheduler, steps) = Make(Gpu(8), maxRunning: 1);
+        var a = Req(0, 0, input: 4, output: 3, 1);
+        var b = Req(1, 0, input: 4, output: 3, 2);
+
+        RunWithin(scheduler, [a, b], new Cancellation(1, 0));
+
+        Assert.Equal([4, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal((RequestState.Finished, RequestState.Cancelled), (a.State, b.State));
+        Assert.Equal(0, b.CancelledMs);
+        Assert.Equal((0, 0), (b.ComputedTokens, b.GeneratedTokens));
+        Assert.Null(b.FirstTokenMs);
+    }
+
+    /// <summary>
+    /// a and b (prompt 4, output 6) run together; a is cancelled after step 1, with 5 tokens computed. Its full prompt
+    /// block stays cached, as vLLM frees an aborted request's blocks into the prefix cache, and c (prompt 5, key 1)
+    /// arriving at 1000 ms reuses it: it computes 1 token from a context of 4.
+    /// </summary>
+    [Fact]
+    public void A_running_request_cancelled_leaves_its_full_blocks_cached()
+    {
+        var cache = Gpu(8);
+        var (scheduler, steps) = Make(cache);
+        var a = Req(0, 0, input: 4, output: 6, 1);
+        var b = Req(1, 0, input: 4, output: 6, 2);
+        var c = Req(2, 1000, input: 5, output: 1, 1);
+        double afterStep1 = Ms(8, 0) + Ms(2, 8);
+
+        RunWithin(scheduler, [a, b, c], new Cancellation(0, afterStep1));
+
+        Assert.Equal([8, 2, 1, 1, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 8, 5, 6, 7, 8, 4], steps.Select(s => s.ContextTokens));
+        Assert.Equal(steps[1].EndMs, a.CancelledMs);
+        Assert.Equal((RequestState.Cancelled, 5, 2), (a.State, a.ComputedTokens, a.GeneratedTokens));
+        Assert.Equal(steps[5].EndMs, b.FinishMs);
+        Assert.Equal(1000, steps[6].StartMs);
+        Assert.Equal(1, cache.Stats.HitBlocks);
+        Assert.Equal(0, cache.Blocks.Held);
+    }
+
+    /// <summary>
+    /// Chunked, budget 6: a (prompt 12, keys 1 2 3) computes 6 tokens in step 0, so block 2 is half done when a is
+    /// cancelled. Only block 1 stays cached; vLLM never caches a block that isn't full. c (prompt 13, same keys)
+    /// arriving at 1000 ms reuses block 1 alone and computes the other 9 tokens in two steps, 6 then 3.
+    /// </summary>
+    [Fact]
+    public void A_request_cancelled_partway_through_its_prompt_keeps_only_its_full_blocks()
+    {
+        var cache = Gpu(8);
+        var (scheduler, steps) = Make(cache, budget: 6, chunked: true);
+        var a = Req(0, 0, input: 12, output: 1, 1, 2, 3);
+        var c = Req(2, 1000, input: 13, output: 1, 1, 2, 3);
+
+        RunWithin(scheduler, [a, c], new Cancellation(0, Ms(6, 0)));
+
+        Assert.Equal([6, 6, 3], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 4, 10], steps.Select(s => s.ContextTokens));
+        Assert.Equal((RequestState.Cancelled, 6, 0), (a.State, a.ComputedTokens, a.GeneratedTokens));
+        Assert.Equal(steps[2].EndMs, c.FinishMs);
+        Assert.Equal(1, cache.Stats.HitBlocks);
+    }
+
+    /// <summary>
+    /// The swap trace (GPU 4, swap 8, a and b prompt 4 output 9) with b cancelled while swapped out, after step 5.
+    /// Its swap space is freed, nothing is copied back, and a runs on as before and finishes at step 8.
+    /// </summary>
+    [Fact]
+    public void A_swapped_request_cancelled_frees_its_swap_space()
+    {
+        var cache = Gpu(4);
+        var (scheduler, steps) = Make(cache, preemption: PreemptionMode.Swap, swapBlocks: 8);
+        var a = Req(0, 0, input: 4, output: 9, 1);
+        var b = Req(1, 0, input: 4, output: 9, 2);
+        double afterStep5 = Ms(8, 0) + Ms(2, 8) + Ms(2, 10) + Ms(2, 12) + Ms(2, 14) + Ms(1, 8, copies: 2);
+
+        RunWithin(scheduler, [a, b], new Cancellation(1, afterStep5));
+
+        Assert.Equal([8, 2, 2, 2, 2, 1, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0, 0, 0, 0, 0, 2, 0, 0, 0], steps.Select(s => s.BlocksCopied));
+        Assert.Equal([0, 0, 0, 0, 0, 1, 0, 0, 0], steps.Select(s => s.SwappedOut));
+        Assert.All(steps, s => Assert.Equal(0, s.SwappedIn));
+        Assert.Equal(steps[5].EndMs, b.CancelledMs);
+        Assert.Equal((RequestState.Cancelled, 1, 1), (b.State, b.SwapOuts, b.Preemptions));
+        Assert.Equal(steps[8].EndMs, a.FinishMs);
+        Assert.Equal(0, scheduler.SwapBlocksUsed);
+        Assert.Equal(0, cache.Blocks.Held);
+    }
+
+    [Fact]
+    public void A_cancel_for_a_finished_request_is_skipped_and_a_second_cancel_too()
+    {
+        var (scheduler, _) = Make(Gpu(8), maxRunning: 1);
+        var a = Req(0, 0, input: 4, output: 1, 1);
+        var b = Req(1, 0, input: 4, output: 3, 2);
+
+        // a finishes in step 0; b is cancelled at 0.5 ms (applied at the end of step 0), then again later.
+        RunWithin(scheduler, [a, b], new Cancellation(0, 0.5), new Cancellation(1, 0.5), new Cancellation(1, 0.6));
+
+        Assert.True(a.FinishMs > 0.6);
+        Assert.Equal(RequestState.Finished, a.State);
+        Assert.Null(a.CancelledMs);
+        Assert.Equal(RequestState.Cancelled, b.State);
+        Assert.Equal(a.FinishMs, b.CancelledMs);
+    }
+
+    /// <summary>
+    /// Without pre-emption, a request needing 3 blocks on a GPU of 2 heads the queue and nothing can run. Its cancel
+    /// at 7 ms is the only thing left to happen, so the clock moves to it, and the small request behind runs.
+    /// </summary>
+    [Fact]
+    public void A_stuck_run_waits_for_a_pending_cancel()
+    {
+        var (scheduler, steps) = Make(Gpu(2));
+        var big = Req(0, 0, input: 12, output: 1, 1, 2, 3);
+        var small = Req(1, 0, input: 4, output: 2, 4);
+
+        RunWithin(scheduler, [big, small], new Cancellation(0, 7));
+
+        Assert.Equal(7, big.CancelledMs);
+        Assert.Equal(7, steps[0].StartMs);
+        Assert.Equal(RequestState.Finished, small.State);
+        Assert.Throws<InvalidOperationException>(() => Make(Gpu(2)).Scheduler.Run(
+            [Req(0, 0, input: 12, output: 1, 1, 2, 3), Req(1, 0, input: 4, output: 2, 4)]));
+    }
+
+    [Fact]
+    public void Bad_cancellations_are_refused_before_the_run()
+    {
+        List<SimRequest> Two() => [Req(0, 0, input: 4, output: 2, 1), Req(1, 5, input: 4, output: 2, 2)];
+        var (scheduler, steps) = Make(Gpu(8));
+        Assert.Throws<ArgumentException>(() => scheduler.Run(Two(), [new Cancellation(9, 10)]));
+        Assert.Throws<ArgumentException>(() => scheduler.Run(Two(), [new Cancellation(1, 4.9)]));
+        Assert.Throws<ArgumentException>(() => scheduler.Run(Two(), [new Cancellation(1, double.NaN)]));
+        Assert.Throws<ArgumentException>(() => scheduler.Run(Two(), [new Cancellation(1, double.PositiveInfinity)]));
+        Assert.Throws<ArgumentNullException>(() => scheduler.Run(Two(), null!));
+        Assert.Empty(steps);
+    }
+
+    /// <summary>
+    /// 300 random requests on a small GPU, a third of them cancelled at a random time after they arrive, in every
+    /// mode and on the tiered cache. Every other request finishes, every cancelled one stops for good, and at the end
+    /// nothing is held on the GPU or in swap space.
+    /// </summary>
+    [Theory]
+    [InlineData(1, PreemptionMode.None, false, false)]
+    [InlineData(2, PreemptionMode.None, true, false)]
+    [InlineData(3, PreemptionMode.Recompute, false, false)]
+    [InlineData(4, PreemptionMode.Recompute, true, false)]
+    [InlineData(5, PreemptionMode.Swap, false, false)]
+    [InlineData(6, PreemptionMode.Swap, true, false)]
+    [InlineData(7, PreemptionMode.Recompute, true, true)]
+    [InlineData(8, PreemptionMode.None, false, true)]
+    public void With_random_cancellations_every_other_request_finishes_and_nothing_is_left_held(
+        int seed, PreemptionMode mode, bool chunked, bool tiered)
+    {
+        var rng = new Random(seed);
+        // Without pre-emption a GPU must fit 3 of the largest requests (5 blocks each), or running ones can all wait.
+        int gpu = mode == PreemptionMode.None ? 15 : 6;
+        // Arrivals spaced so the queue stays short and cancellations reach running requests, not only waiting ones.
+        int gap = mode == PreemptionMode.None ? 25 : 60;
+        IGrowableBlockManager cache = tiered ? new TieredCache(gpu, Bs, new LruPolicy(), cpuCapacity: 20) : Gpu(gpu);
+        var steps = new List<StepRecord>();
+        var scheduler = new Scheduler(cache, Cost,
+            new SchedulerOptions(chunked ? 6 : 20, 3, chunked, mode, mode == PreemptionMode.Swap ? 3 : 0)) { OnStep = steps.Add };
+        long t = 0;
+        var requests = Enumerable.Range(0, 300).Select(i =>
+        {
+            t += rng.Next(0, gap);
+            int input = 1 + rng.Next(12);
+            var keys = Enumerable.Range(0, input / Bs).Select(k => (ulong)(1 + rng.Next(3) * 10 + k)).ToArray();
+            return Req(i, t, input, 1 + rng.Next(6), keys);
+        }).ToList();
+        var cancels = requests.Where(_ => rng.Next(3) == 0).Select(r => new Cancellation(r.Id, r.ArrivalMs + rng.Next(0, 3 * gap))).ToArray();
+
+        RunWithin(scheduler, requests, cancels);
+
+        var cancelled = requests.Where(r => r.State == RequestState.Cancelled).ToList();
+        Assert.All(requests.Where(r => r.State != RequestState.Cancelled), r =>
+        {
+            Assert.Equal(RequestState.Finished, r.State);
+            Assert.Equal(r.OutputTokens, r.GeneratedTokens);
+        });
+        var asked = cancels.ToDictionary(c => c.RequestId, c => c.AtMs);
+        Assert.All(cancelled, r =>
+        {
+            Assert.True(r.CancelledMs >= asked[r.Id], $"request {r.Id} cancelled at {r.CancelledMs}, asked {asked[r.Id]}");
+            Assert.Null(r.FinishMs);
+        });
+        // A cancel is applied at the first step start at or after its time: no step starts between the two.
+        Assert.All(cancelled, r => Assert.DoesNotContain(steps, s => s.StartMs >= asked[r.Id] && s.StartMs < r.CancelledMs));
+        Assert.Equal(cache.Capacity, cache.AvailableBlocks);
+        Assert.Equal(0, scheduler.SwapBlocksUsed);
+        Assert.Equal(requests.Sum(r => r.Preemptions), steps.Sum(s => s.Preempted));
+        int waiting = cancelled.Count(r => r.GeneratedTokens == 0 && r.ComputedTokens == 0);
+        int partway = cancelled.Count(r => r.GeneratedTokens > 0);
+        int preempted = steps.Sum(s => s.Preempted), swapped = steps.Sum(s => s.SwappedOut);
+        // Observed per row: 18 to 85 cancelled (the rest had finished first), 3 to 66 before any token, 14 to 35
+        // partway, 12 to 36 pre-emptions with pre-emption on, 19 and 32 swaps with swap.
+        Assert.True(cancelled.Count > 15 && waiting > 2 && partway > 10, $"{cancelled.Count} cancelled: {waiting} before any token, {partway} partway");
+        Assert.True(mode == PreemptionMode.None || preempted > 10, $"only {preempted} pre-empted");
+        Assert.True(mode != PreemptionMode.Swap || swapped > 10, $"only {swapped} swapped");
+    }
+
     /// <summary>300 random requests with shared prefixes; every step and every request is checked.</summary>
     private static (PrefixCache Cache, List<StepRecord> Steps) CheckRun(
         int seed, int capacity, int budget, int maxRunning, bool chunked, int maxPrompt, int maxOutput, int maxGapMs, int minHits,
