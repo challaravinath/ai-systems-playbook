@@ -25,8 +25,8 @@ public enum PreemptionMode
 /// The scheduler's settings, as in vLLM. <see cref="TokenBudget"/> is max_num_batched_tokens, the most tokens
 /// computed in one step. <see cref="MaxRunning"/> is max_num_seqs, the most requests running at once.
 /// <see cref="ChunkedPrefill"/> is enable_chunked_prefill. <see cref="Preemption"/> is how memory pressure is met.
-/// Neither has a default here, so every run says which it uses. <see cref="SwapBlocks"/> is V0's swap_space,
-/// counted in blocks instead of GiB.
+/// Chunking and pre-emption have no default here, so every run says which it uses. <see cref="SwapBlocks"/> is
+/// V0's swap_space, counted in blocks instead of GiB; it defaults to 0 since only swap pre-emption uses it.
 /// </summary>
 public sealed record SchedulerOptions
 {

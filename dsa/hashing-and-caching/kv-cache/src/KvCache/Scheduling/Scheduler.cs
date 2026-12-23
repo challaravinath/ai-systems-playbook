@@ -40,8 +40,10 @@ namespace KvCache.Scheduling;
 /// smaller than max_model_len" with chunked prefill off.
 /// With swap, as in vLLM V0's swap mode, the victim's blocks are copied to CPU memory instead, if the swap space
 /// has room for all of them, and the victim waits in the swapped queue with everything it computed. Swapped
-/// requests resume before new ones start, in order, and none in a step that pre-empted, as V0 does with chunked
-/// prefill. A resuming request reuses what the GPU still holds of it and copies back the rest. When the swap space
+/// requests are tried before new ones, in order, as V0 does with chunked prefill; if the first cannot resume, new
+/// requests can still start behind it, as in V0. None resume and none start in a step that pre-empted: V0 skips only
+/// the swap-in then, and keeping V1's rule for new requests too is a choice of this project, so both modes admit
+/// the same way. A resuming request reuses what the GPU still holds of it and copies back the rest. When the swap space
 /// is full V0 stops the engine; here the victim is recomputed instead (a choice of this project, counted as a
 /// pre-emption that is not a swap). Copies both ways are charged by the cost model. Swap runs on the GPU cache
 /// alone, as V0's did.
@@ -195,8 +197,9 @@ public sealed class Scheduler
             scheduled.Add((r, tokens));
         }
 
-        // Swapped requests resume before new ones start, as in vLLM V0 with chunked prefill ("3. schedule swapped
-        // request. 4. schedule new prefill"), and none in a step that pre-empted. Each copies back the blocks
+        // Swapped requests are tried before new ones, as in vLLM V0 with chunked prefill ("3. schedule swapped
+        // request. 4. schedule new prefill"), and none in a step that pre-empted ("If preemption happens, it means
+        // we don't have space for swap-in"). Each copies back the blocks
         // the GPU no longer has, reuses the ones it still has, and takes new blocks for what it computes now.
         while (waitedForBlocks == 0 && preempted == 0 && _swapped.Count > 0 && _running.Count < _options.MaxRunning)
         {
@@ -305,6 +308,15 @@ public sealed class Scheduler
     /// A recompute pre-emption, as vLLM's _preempt_request: the blocks go back, keeping only the full ones cached,
     /// and the request goes to the front of the waiting queue ("prepend_request") with nothing computed.
     /// </summary>
+    private void Preempt(SimRequest r)
+    {
+        _cache.Release(r.Id, r.ComputedTokens / r.BlockSize);
+        _held.Remove(r.Id);
+        _running.Remove(r);
+        r.PreemptForRecompute();
+        _waiting.Insert(0, r);
+    }
+
     /// <summary>
     /// A swap pre-emption, as vLLM V0's: every block the request holds is copied to CPU memory, and the GPU blocks
     /// are released, keeping the full ones cached, so on return the ones still there need no copy. The request
@@ -318,14 +330,5 @@ public sealed class Scheduler
         r.PreemptForSwap();
         _swapped.Add(r);
         _swapUsed += held;
-    }
-
-    private void Preempt(SimRequest r)
-    {
-        _cache.Release(r.Id, r.ComputedTokens / r.BlockSize);
-        _held.Remove(r.Id);
-        _running.Remove(r);
-        r.PreemptForRecompute();
-        _waiting.Insert(0, r);
     }
 }
