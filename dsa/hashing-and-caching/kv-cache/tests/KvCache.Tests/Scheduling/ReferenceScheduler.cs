@@ -9,8 +9,12 @@ namespace KvCache.Tests.Scheduling;
 /// each rule is one obvious line. Its chunked prefill lines follow the scheduler's closely, so a mistake in that
 /// rule would be shared. The hand-worked chunking tests in SchedulerTests are what check it. It runs on the GPU
 /// cache alone, so nothing is ever loaded or copied here.
+/// With <c>recompute</c>, a running request that can't get its blocks pre-empts the latest running request (itself,
+/// if it is the latest) until it fits: the victim keeps only its full blocks, goes to the front of the waiting
+/// queue with nothing computed, and nothing is admitted in that step. Each job's keys then include its made output
+/// keys, given by the test.
 /// </summary>
-internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel cost, int budget, int maxRunning, bool chunked)
+internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel cost, int budget, int maxRunning, bool chunked, bool recompute)
 {
     internal sealed class Job
     {
@@ -24,13 +28,18 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
         public int Blocks;
         public double? First;
         public double? Finish;
+        public int Preemptions;
     }
 
-    internal readonly record struct Step(double Start, double End, int Batched, long Context, int Copies, int Running, int Waiting, int Waited);
+    internal readonly record struct Step(
+        double Start, double End, int Batched, long Context, int Copies, int Running, int Waiting, int Waited, int Preempted);
 
     private readonly ReferenceCache _cache = new(capacity, blockSize);
 
     public List<Step> Steps { get; } = [];
+
+    /// <summary>Blocks found past the prompt's full blocks: a returning request's own output blocks.</summary>
+    public int OutputBlockHits { get; private set; }
 
     private int BlocksFor(int tokens) => tokens / blockSize + (tokens % blockSize == 0 ? 0 : 1);
 
@@ -57,12 +66,14 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
             int left = budget;
             long context = 0;
             int waited = 0;
+            int preempted = 0;
             var work = new List<(Job Job, int Tokens)>();
 
             // Running requests first. Each computes what it hasn't yet, growing its blocks if needed. With chunking
             // it computes as much as the budget left allows, and once the budget is gone the rest wait.
-            foreach (var j in running)
+            for (int i = 0; i < running.Count; i++)
             {
+                var j = running[i];
                 int tokens = j.Prompt + j.Generated - j.Computed;
                 if (chunked)
                 {
@@ -77,8 +88,32 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
                 int more = BlocksFor(j.Computed + tokens) - j.Blocks;
                 if (more > 0 && !_cache.TryGrow(j.Id, more))
                 {
-                    waited++;
-                    continue;
+                    if (!recompute)
+                    {
+                        waited++;
+                        continue;
+                    }
+                    bool itself = false;
+                    while (true)
+                    {
+                        var victim = running[^1];
+                        _cache.Release(victim.Id, victim.Computed / blockSize);
+                        running.Remove(victim);
+                        waiting.Insert(0, victim);
+                        victim.Computed = 0;
+                        victim.Blocks = 0;
+                        victim.Preemptions++;
+                        preempted++;
+                        if (victim == j)
+                        {
+                            itself = true;
+                            break;
+                        }
+                        if (_cache.TryGrow(j.Id, more))
+                            break;
+                    }
+                    if (itself)
+                        break;
                 }
                 j.Blocks += more;
                 left -= tokens;
@@ -86,18 +121,20 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
                 work.Add((j, tokens));
             }
 
-            // Then waiting requests in order, stopping at the first that can't start. None if anyone waited.
-            while (waited == 0 && waiting.Count > 0 && running.Count < maxRunning)
+            // Then waiting requests in order, stopping at the first that can't start. None if anyone waited or was
+            // pre-empted. A returning request holds its prompt and what it wrote, all to compute again.
+            while (waited == 0 && preempted == 0 && waiting.Count > 0 && running.Count < maxRunning)
             {
                 var j = waiting[0];
+                int held = j.Prompt + j.Generated;
                 var keys = j.Keys;
                 int hits = keys.TakeWhile(_cache.Contains).Count();
-                if (hits * blockSize >= j.Prompt)
+                if (hits * blockSize >= held)
                 {
-                    keys = keys.Take((j.Prompt - 1) / blockSize).ToList();
+                    keys = keys.Take((held - 1) / blockSize).ToList();
                     hits = keys.TakeWhile(_cache.Contains).Count();
                 }
-                int tokens = j.Prompt - hits * blockSize;
+                int tokens = held - hits * blockSize;
                 if (chunked)
                     tokens = Math.Min(tokens, left);
                 if (tokens == 0 || tokens > left)
@@ -109,12 +146,15 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
                 running.Add(j);
                 j.Blocks = blocks;
                 j.Computed = hits * blockSize;
+                OutputBlockHits += Math.Max(0, hits - j.Prompt / blockSize);
                 left -= tokens;
                 context += j.Computed;
                 work.Add((j, tokens));
             }
 
             int batched = budget - left;
+            if (batched == 0 && preempted > 0)
+                continue;
             if (batched == 0)
             {
                 if (notArrived.Count == 0)
@@ -125,7 +165,7 @@ internal sealed class ReferenceScheduler(int capacity, int blockSize, CostModel 
 
             double start = clock;
             clock += cost.StepMs(batched, context, 0, blockSize);
-            Steps.Add(new Step(start, clock, batched, context, 0, running.Count, waiting.Count, waited));
+            Steps.Add(new Step(start, clock, batched, context, 0, running.Count, waiting.Count, waited, preempted));
 
             foreach (var (j, tokens) in work)
             {

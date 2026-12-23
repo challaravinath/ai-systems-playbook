@@ -17,10 +17,11 @@ public class SchedulerTests
     private static PrefixCache Gpu(int capacity) => new(capacity, Bs, new LruPolicy());
 
     private static (Scheduler Scheduler, List<StepRecord> Steps) Make(
-        IGrowableBlockManager cache, int budget = 100, int maxRunning = 16, bool chunked = false)
+        IGrowableBlockManager cache, int budget = 100, int maxRunning = 16, bool chunked = false,
+        PreemptionMode preemption = PreemptionMode.None)
     {
         var steps = new List<StepRecord>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption)) { OnStep = steps.Add };
         return (scheduler, steps);
     }
 
@@ -177,7 +178,7 @@ public class SchedulerTests
         var cache = Gpu(8);
         var held = new List<int>();
         var steps = new List<StepRecord>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(4, 16, chunkedPrefill: true))
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(4, 16, chunkedPrefill: true, PreemptionMode.None))
         {
             OnStep = s => { steps.Add(s); held.Add(cache.Blocks.Held); },
         };
@@ -291,6 +292,7 @@ public class SchedulerTests
     public void On_a_small_gpu_requests_wait_for_blocks_and_still_all_finish(int seed, bool chunked)
     {
         var (cache, steps) = CheckRun(seed, capacity: 7, budget: chunked ? 6 : 20, maxRunning: 3, chunked, maxPrompt: 8, maxOutput: 5, maxGapMs: 2, minHits: 5);
+        Assert.All(steps, s => Assert.Equal(0, s.Preempted));
         // Observed for seeds 4 and 5, 14 and 13 waits and 117 and 115 evictions, and with chunking (budget 6) 7 and
         // 10 waits and 114 and 112 evictions.
         int waits = steps.Sum(s => s.WaitedForBlocks);
@@ -298,15 +300,136 @@ public class SchedulerTests
         Assert.True(cache.Stats.Evictions > 50, $"only {cache.Stats.Evictions} evictions");
     }
 
+    /// <summary>
+    /// GPU of 4. a (prompt 4, key 1) and b (prompt 4, key 2) both write 9 tokens and grow side by side. When a needs
+    /// its third block nothing is free, so b, the latest, is pre-empted: its two full blocks (key 2 and its first
+    /// output block) are kept, and a's grow evicts the deeper one. Nothing is admitted in that step. b can't come back
+    /// until a finishes; then it finds key 2 only and computes its other 5 tokens (prompt 4 plus 5 written, less 4).
+    /// </summary>
+    [Fact]
+    public void With_recompute_the_latest_request_is_preempted_and_comes_back_after()
+    {
+        var cache = Gpu(4);
+        var (scheduler, steps) = Make(cache, preemption: PreemptionMode.Recompute);
+        var a = Req(0, 0, input: 4, output: 9, 1);
+        var b = Req(1, 0, input: 4, output: 9, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        Assert.Equal([8, 2, 2, 2, 2, 1, 1, 1, 1, 5, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 8, 10, 12, 14, 8, 9, 10, 11, 4, 9, 10, 11], steps.Select(s => s.ContextTokens));
+        Assert.Equal([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], steps.Select(s => s.Preempted));
+        Assert.Equal((1, 1), (steps[5].Running, steps[5].Waiting));
+        Assert.All(steps, s => Assert.Equal(0, s.WaitedForBlocks));
+        Assert.Equal((0, 1), (a.Preemptions, b.Preemptions));
+        Assert.Equal(steps[0].EndMs, b.FirstTokenMs);
+        Assert.Equal(steps[8].EndMs, a.FinishMs);
+        Assert.Equal(steps[12].EndMs, b.FinishMs);
+        Assert.Equal((3L, 1L), (cache.Stats.Admitted, cache.Stats.HitBlocks));
+    }
+
+    /// <summary>
+    /// GPU of 4. b's prompt (6 tokens) puts it a block ahead of a, so b is the one that can't grow, and as the latest
+    /// it pre-empts itself. Its two full blocks stay cached: key 2 and its first output block, whose key it made.
+    /// When a finishes, b finds both (8 tokens ready) and computes only the one token left of 9.
+    /// </summary>
+    [Fact]
+    public void With_recompute_a_request_can_preempt_itself_and_finds_its_own_output_block_again()
+    {
+        var cache = Gpu(4);
+        var (scheduler, steps) = Make(cache, preemption: PreemptionMode.Recompute);
+        var a = Req(0, 0, input: 4, output: 5, 1);
+        var b = Req(1, 0, input: 6, output: 6, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        Assert.Equal([10, 2, 2, 1, 1, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([0L, 10, 12, 6, 7, 8, 9, 10], steps.Select(s => s.ContextTokens));
+        Assert.Equal([0, 0, 0, 1, 0, 0, 0, 0], steps.Select(s => s.Preempted));
+        Assert.Equal((1, 1), (steps[3].Running, steps[3].Waiting));
+        Assert.Equal((0, 1), (a.Preemptions, b.Preemptions));
+        Assert.Equal(steps[4].EndMs, a.FinishMs);
+        Assert.Equal(steps[7].EndMs, b.FinishMs);
+        Assert.Equal(2L, cache.Stats.HitBlocks);
+        Assert.Equal((6, 6), (b.GeneratedTokens, b.OutputTokens));
+    }
+
+    [Fact]
+    public void Without_preemption_the_same_requests_wait_for_blocks_instead()
+    {
+        var (scheduler, steps) = Make(Gpu(4));
+        var a = Req(0, 0, input: 4, output: 5, 1);
+        var b = Req(1, 0, input: 6, output: 6, 2);
+
+        RunWithin(scheduler, [a, b]);
+
+        Assert.Equal((0, 0), (a.Preemptions, b.Preemptions));
+        Assert.All(steps, s => Assert.Equal(0, s.Preempted));
+        Assert.True(steps.Sum(s => s.WaitedForBlocks) > 0);
+    }
+
+    /// <summary>
+    /// With recompute, the random runs pre-empt instead of waiting. Same checks, and every request still finishes.
+    /// </summary>
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(4, true)]
+    [InlineData(5, true)]
+    public void On_a_small_gpu_with_recompute_requests_are_preempted_and_still_all_finish(int seed, bool chunked)
+    {
+        var (cache, steps) = CheckRun(seed, capacity: 7, budget: chunked ? 6 : 20, maxRunning: 3, chunked, maxPrompt: 8,
+            maxOutput: 5, maxGapMs: 2, minHits: 5, PreemptionMode.Recompute);
+        int preempted = steps.Sum(s => s.Preempted);
+        Assert.True(preempted > 5, $"only {preempted} pre-emptions");
+        Assert.All(steps, s => Assert.Equal(0, s.WaitedForBlocks));
+    }
+
+    /// <summary>
+    /// Recompute on a small GPU with a CPU tier: a returning request can load its blocks back, and an early release
+    /// must keep every block that was loaded. Every request finishes and the counts add up.
+    /// </summary>
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    public void With_recompute_on_tiers_requests_are_preempted_load_blocks_back_and_all_finish(int seed, bool chunked)
+    {
+        var rng = new Random(seed);
+        var cache = new TieredCache(7, Bs, new LruPolicy(), cpuCapacity: 40);
+        var (scheduler, steps) = Make(cache, budget: chunked ? 6 : 20, maxRunning: 3, chunked, PreemptionMode.Recompute);
+        long t = 0;
+        var requests = Enumerable.Range(0, 300).Select(i =>
+        {
+            t += rng.Next(0, 2);
+            int full = rng.Next(0, 3);
+            int input = Math.Max(1, full * Bs + rng.Next(0, Bs));
+            var keys = Enumerable.Range(0, full).Select(k => (ulong)(1 + rng.Next(3) * 10 + k)).ToArray();
+            return Req(i, t, input, 1 + rng.Next(5), keys);
+        }).ToList();
+
+        RunWithin(scheduler, requests);
+
+        Assert.All(requests, r => Assert.Equal((RequestState.Finished, r.OutputTokens), (r.State, r.GeneratedTokens)));
+        // Nothing is held at the end: every block is empty or kept.
+        Assert.Equal(cache.Capacity, cache.AvailableBlocks);
+        int preempted = steps.Sum(s => s.Preempted);
+        long loaded = cache.Tiers.LoadedFromCpu + cache.Tiers.LoadedFromDisk;
+        Assert.Equal(requests.Sum(r => r.Preemptions), preempted);
+        Assert.Equal(300 + preempted, cache.Stats.Admitted);
+        // Observed 7 and 14 pre-emptions, 110 and 120 blocks loaded.
+        Assert.True(preempted > 3 && loaded > 50, $"{preempted} pre-emptions, {loaded} loads");
+    }
+
     /// <summary>300 random requests with shared prefixes; every step and every request is checked.</summary>
     private static (PrefixCache Cache, List<StepRecord> Steps) CheckRun(
-        int seed, int capacity, int budget, int maxRunning, bool chunked, int maxPrompt, int maxOutput, int maxGapMs, int minHits)
+        int seed, int capacity, int budget, int maxRunning, bool chunked, int maxPrompt, int maxOutput, int maxGapMs, int minHits,
+        PreemptionMode preemption = PreemptionMode.None)
     {
         var rng = new Random(seed);
         var cache = Gpu(capacity);
         var steps = new List<StepRecord>();
         var held = new List<int>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked))
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption))
         {
             OnStep = s => { steps.Add(s); held.Add(cache.Blocks.Held); },
         };
@@ -337,7 +460,9 @@ public class SchedulerTests
         });
         Assert.All(held, h => Assert.InRange(h, 0, cache.Capacity));
         Assert.Equal(0, cache.Blocks.Held);
-        Assert.Equal(300, cache.Stats.Admitted);
+        // Every request starts once, plus once more after each pre-emption.
+        Assert.Equal(300 + requests.Sum(r => r.Preemptions), cache.Stats.Admitted);
+        Assert.Equal(requests.Sum(r => r.Preemptions), steps.Sum(s => s.Preempted));
         Assert.True(cache.Stats.HitBlocks > minHits, $"only {cache.Stats.HitBlocks} hit blocks");
         return (cache, steps);
     }
@@ -345,9 +470,34 @@ public class SchedulerTests
     [Fact]
     public void Bad_setup_throws()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(0, 4, chunkedPrefill: true));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 0, chunkedPrefill: true));
-        Assert.Throws<ArgumentNullException>(() => new Scheduler(null!, Cost, new SchedulerOptions(8, 4, chunkedPrefill: false)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(0, 4, chunkedPrefill: true, PreemptionMode.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 0, chunkedPrefill: true, PreemptionMode.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SchedulerOptions(8, 4, chunkedPrefill: true, (PreemptionMode)7));
+        Assert.Throws<ArgumentNullException>(() => new Scheduler(null!, Cost, new SchedulerOptions(8, 4, chunkedPrefill: false, PreemptionMode.None)));
+
+        // With recompute, a request that couldn't fit even alone would be pre-empted forever. vLLM refuses to start
+        // when the KV cache can't hold one request of the longest length; here such a request is refused. Prompt 16
+        // and output 5 hold at most 20 tokens with KV, 5 blocks, one more than a GPU of 4.
+        var tooBig = Req(0, 0, 16, 5, 1, 2, 3, 4);
+        // Without the check this run would never end, so it gets a time limit.
+        var run = Task.Run(() => Make(Gpu(4), preemption: PreemptionMode.Recompute).Scheduler.Run([tooBig]));
+        var thrown = Assert.Throws<AggregateException>(() => run.Wait(TimeSpan.FromSeconds(20)));
+        Assert.IsType<ArgumentException>(thrown.InnerException);
+        // Without chunking a returning request computes all it holds in one step, so with recompute it must fit the
+        // budget. The reviewer's case: GPU 6, budget 8, prompt 4 and output 21 (24 tokens) would stall for good.
+        var longRun = Req(0, 0, 4, 21, 1);
+        Assert.Throws<ArgumentException>(() => Make(Gpu(6), budget: 8, preemption: PreemptionMode.Recompute).Scheduler.Run([longRun]));
+        // 8 tokens at most fit a budget of 8; with chunking, or without pre-emption, the budget doesn't limit it.
+        var fitsBudget = Req(0, 0, 4, 5, 1);
+        Make(Gpu(6), budget: 8, preemption: PreemptionMode.Recompute).Scheduler.Run([fitsBudget]);
+        Make(Gpu(6), budget: 8, chunked: true, preemption: PreemptionMode.Recompute).Scheduler.Run([Req(1, 0, 4, 21, 1)]);
+        Make(Gpu(6), budget: 8).Scheduler.Run([Req(2, 0, 4, 21, 1)]);
+        Assert.Equal(RequestState.Finished, fitsBudget.State);
+
+        // 4 blocks hold it exactly: prompt 12 and output 5 hold 16 tokens with KV.
+        var fits = Req(0, 0, 12, 5, 1, 2, 3);
+        Make(Gpu(4), preemption: PreemptionMode.Recompute).Scheduler.Run([fits]);
+        Assert.Equal(RequestState.Finished, fits.State);
 
         var (scheduler, _) = Make(Gpu(8));
         Assert.Throws<ArgumentException>(() => scheduler.Run([Req(0, 10, 4, 1, 1), Req(1, 5, 4, 1, 2)]));
