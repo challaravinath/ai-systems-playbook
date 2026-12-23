@@ -1,3 +1,4 @@
+using KvCache.Blocks;
 using KvCache.Scheduling;
 using KvCache.Traces;
 
@@ -73,6 +74,92 @@ public class SimRequestTests
         r.GeneratedTokens = 9;
         r.ComputedTokens = 1109;
         Assert.Equal(0, r.TokensToCompute);
+    }
+
+    // Prompt 10 tokens in blocks of 4: keys 1 and 2 for the two full blocks, 2 tokens left. Output 7: 17 in all,
+    // 16 with KV at most (the last token written never gets KV), so 4 blocks can be full.
+    private static SimRequest Small(long id) =>
+        SimRequest.From(id, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 9, InputTokens: 10, OutputTokens: 7), blockSize: 4);
+
+    private static ulong OutputKey(ulong parent, long id, int block) =>
+        BlockHash.Chain(parent, [(int)id, (int)(id >> 32), block]);
+
+    [Fact]
+    public void Block_keys_are_the_prompt_keys_then_output_keys_chained_from_the_last_one()
+    {
+        var r = Small(id: 5);
+        ulong k2 = OutputKey(2, 5, 2), k3 = OutputKey(k2, 5, 3);
+
+        Assert.Equal([1UL], r.BlockKeys(1));
+        Assert.Equal([1UL, 2UL], r.BlockKeys(2));
+        Assert.Equal([1UL, 2UL, k2, k3], r.BlockKeys(4));
+        Assert.Empty(r.BlockKeys(0));
+    }
+
+    [Fact]
+    public void Output_keys_belong_to_one_request_and_never_change()
+    {
+        var a = Small(id: 5).BlockKeys(4);
+        var again = Small(id: 5).BlockKeys(4);
+        var other = Small(id: 6).BlockKeys(4);
+        var far = Small(id: 5L + (1L << 32)).BlockKeys(4);
+
+        Assert.Equal(a, again);
+        Assert.Equal(a.Take(2), other.Take(2));
+        Assert.Empty(a.Skip(2).Intersect(other.Skip(2)));
+        Assert.Empty(a.Skip(2).Intersect(far.Skip(2)));
+        Assert.Equal(4, a.Distinct().Count());
+        Assert.DoesNotContain(1UL, a.Skip(2));
+        Assert.DoesNotContain(2UL, a.Skip(2));
+    }
+
+    [Fact]
+    public void A_prompt_shorter_than_a_block_chains_its_output_keys_from_the_root()
+    {
+        var r = SimRequest.From(3, new TraceRequest(0, [], PrivateTokens: 9, InputTokens: 2, OutputTokens: 7), blockSize: 4);
+        ulong k0 = OutputKey(BlockHash.Root(), 3, 0);
+
+        Assert.Equal([k0, OutputKey(k0, 3, 1)], r.BlockKeys(2));
+    }
+
+    [Fact]
+    public void Block_keys_stop_at_the_blocks_that_can_ever_be_full()
+    {
+        var r = Small(id: 5);
+
+        Assert.Equal(4, r.MostFullBlocks);
+        Assert.Equal(4, r.BlockKeys(4).Length);
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.BlockKeys(5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.BlockKeys(-1));
+
+        // Prompt 8 and output 1: the one token written never gets KV, so only the two prompt blocks fill.
+        var exact = SimRequest.From(1, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 1, InputTokens: 8, OutputTokens: 1), blockSize: 4);
+        Assert.Equal(2, exact.MostFullBlocks);
+        // Prompt 8 and output 2: 9 tokens with KV at most, still two full blocks.
+        var two = SimRequest.From(1, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 2, InputTokens: 8, OutputTokens: 2), blockSize: 4);
+        Assert.Equal(2, two.MostFullBlocks);
+        // Prompt 8 and output 4: 12 tokens fill three blocks, but only 11 get KV, so two can be full.
+        var edge = SimRequest.From(1, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 4, InputTokens: 8, OutputTokens: 4), blockSize: 4);
+        Assert.Equal(2, edge.MostFullBlocks);
+        // Prompt 8 and output 5: 12 with KV, three full blocks.
+        var three = SimRequest.From(1, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 5, InputTokens: 8, OutputTokens: 5), blockSize: 4);
+        Assert.Equal(3, three.MostFullBlocks);
+    }
+
+    [Fact]
+    public void A_recompute_preemption_sends_the_request_back_with_nothing_computed()
+    {
+        var r = Small(id: 5);
+        r.State = RequestState.Running;
+        r.GeneratedTokens = 3;
+        r.ComputedTokens = 12;
+
+        r.PreemptForRecompute();
+
+        Assert.Equal(RequestState.Waiting, r.State);
+        Assert.Equal((0, 3, 1), (r.ComputedTokens, r.GeneratedTokens, r.Preemptions));
+        Assert.Equal(13, r.TokensToCompute);
+        Assert.Throws<InvalidOperationException>(() => r.PreemptForRecompute());
     }
 
     [Fact]

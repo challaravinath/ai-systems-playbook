@@ -1,3 +1,4 @@
+using KvCache.Blocks;
 using KvCache.Traces;
 
 namespace KvCache.Scheduling;
@@ -12,9 +13,12 @@ public enum RequestState { Waiting, Running, Finished, Cancelled }
 /// The scheduler owns the state. This class checks that each change keeps the counts possible, so a scheduler
 /// bug fails loudly instead of giving wrong numbers.
 /// <para>
-/// Only the prompt's full blocks have keys, from the trace. Blocks the request writes into have none yet.
-/// vLLM also caches an output block once it is full, which lets a pre-empted request find its own output blocks
-/// again. Whether to model that is decided with the pre-emption PR.
+/// The prompt's full blocks have keys from the trace. vLLM also caches a block the request writes into once it
+/// is full, so a pre-empted request finds its own blocks again when it comes back. The trace has no output
+/// tokens to hash, so <see cref="BlockKeys"/> makes those keys: each is chained from the block before it, as vLLM
+/// chains a block's hash from its parent's, with the request's id and the block's number in place of tokens. Only
+/// this request ever looks them up. The block holding the prompt's last tokens and the first output tokens gets
+/// one of these keys too, since in vLLM its hash covers output tokens.
 /// </para>
 /// </summary>
 public sealed class SimRequest
@@ -89,6 +93,48 @@ public sealed class SimRequest
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tokens);
         return (int)(((long)tokens + BlockSize - 1) / BlockSize);
+    }
+
+    /// <summary>
+    /// Keys of the request's first <paramref name="blocks"/> blocks: the prompt's keys, then made keys for the
+    /// blocks after them. Only blocks that can ever be full get a key. KV is never computed for the last token
+    /// written, as in vLLM, so at most prompt plus output minus one tokens have KV, and the most is
+    /// <see cref="MostFullBlocks"/>. A new array each call.
+    /// </summary>
+    public ulong[] BlockKeys(int blocks)
+    {
+        int most = MostFullBlocks;
+        ArgumentOutOfRangeException.ThrowIfNegative(blocks);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(blocks, most);
+        var keys = new ulong[blocks];
+        ulong parent = PromptKeys.Count > 0 ? PromptKeys[^1] : BlockHash.Root();
+        for (int i = 0; i < blocks; i++)
+        {
+            if (i < PromptKeys.Count)
+            {
+                keys[i] = PromptKeys[i];
+                continue;
+            }
+            parent = BlockHash.Chain(parent, [(int)Id, (int)(Id >> 32), i]);
+            keys[i] = parent;
+        }
+        return keys;
+    }
+
+    /// <summary>Blocks that can ever be full: (prompt + output - 1) / block size.</summary>
+    public int MostFullBlocks => (int)(((long)PromptTokens + OutputTokens - 1) / BlockSize);
+
+    /// <summary>
+    /// A recompute pre-emption, as vLLM's: the request goes back to waiting with nothing computed and keeps the
+    /// tokens it has written, which it computes again with its prompt. Only a running request can be pre-empted.
+    /// </summary>
+    public void PreemptForRecompute()
+    {
+        if (State != RequestState.Running)
+            throw new InvalidOperationException($"Request {Id} is {State}, not running.");
+        State = RequestState.Waiting;
+        ComputedTokens = 0;
+        Preemptions++;
     }
 
     /// <summary>
