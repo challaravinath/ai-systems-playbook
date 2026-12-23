@@ -104,6 +104,67 @@ public class TieredCacheGrowTests
     }
 
     [Fact]
+    public void An_early_release_forgets_a_half_done_block_in_every_tier()
+    {
+        var cache = Lru(gpu: 3, cpu: 4);
+        cache.TryStart(0, [1, 2, 3], firstBlocks: 3);
+
+        cache.Release(0, keepBlocks: 2);
+
+        Assert.True(cache.OnGpu(1) && cache.OnGpu(2));
+        Assert.False(cache.OnGpu(3) || cache.OnCpu(3) || cache.OnDisk(3));
+        Assert.Equal(new PrefixLookup(2, 0), cache.Lookup([1, 2, 3]));
+
+        // The emptied block is taken first, then keys 2 and 1 are evicted and move down. Key 3 never does.
+        Assert.NotNull(cache.TryStart(1, [7, 8, 9], firstBlocks: 3));
+        Assert.Equal(2L, cache.Tiers.MovedToCpu);
+        Assert.True(cache.OnCpu(1) && cache.OnCpu(2) && !cache.OnCpu(3));
+        Assert.Throws<KeyNotFoundException>(() => cache.Release(0, keepBlocks: 0));
+    }
+
+    [Fact]
+    public void Arc_under_the_tiers_hears_that_a_key_was_forgotten()
+    {
+        var arc = new ArcPolicy(3);
+        var cache = new TieredCache(3, blockSize: 4, arc, cpuCapacity: 4);
+        cache.TryStart(0, [1, 2, 3], firstBlocks: 3);
+
+        cache.Release(0, keepBlocks: 2);
+
+        Assert.Equal([1UL, 2UL], arc.CachedKeys.Order());
+    }
+
+    [Fact]
+    public void A_request_released_early_and_started_again_forgets_its_first_run()
+    {
+        var cache = Lru(gpu: 8, cpu: 4);
+        cache.TryStart(0, [1, 2, 3], firstBlocks: 1);
+        cache.Release(0, keepBlocks: 1);
+        cache.TryStart(0, [7], firstBlocks: 1);
+        long computed = cache.Tiers.Recomputed;
+
+        Assert.True(cache.TryGrow(0, 1));
+
+        Assert.Equal(computed, cache.Tiers.Recomputed);
+        Assert.False(cache.OnGpu(2));
+    }
+
+    [Fact]
+    public void An_early_release_must_keep_the_blocks_loaded_at_the_start()
+    {
+        var cache = FiveSixOnGpuOneTwoOnCpu();
+        cache.TryStart(0, [1, 3], firstBlocks: 2);
+        Assert.Equal(1L, cache.Tiers.LoadedFromCpu);
+
+        // Key 1 was loaded, so it is full; only key 3's block can be forgotten.
+        Assert.Throws<ArgumentOutOfRangeException>(() => cache.Release(0, keepBlocks: 0));
+        cache.Release(0, keepBlocks: 1);
+
+        Assert.True(cache.OnGpu(1));
+        Assert.False(cache.OnGpu(3) || cache.OnCpu(3) || cache.OnDisk(3));
+    }
+
+    [Fact]
     public void A_request_started_again_under_the_same_id_forgets_its_first_run()
     {
         // A scheduler restarts a pre-empted request under its own id.

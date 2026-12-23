@@ -6,7 +6,8 @@ namespace KvCache.Tests.Blocks;
 /// It counts block slots instead of tracking blocks: a cached entry is one slot, a private block is one slot.
 /// TryStart and TryGrow are the step-by-step path. A start takes the cached prefix and some new blocks, a grow
 /// takes more, each new block going to the next prompt key and then to private use. Their totals are kept for
-/// the tests to compare.
+/// the tests to compare. Release with a block count ends a started request early: its blocks past that count
+/// were never fully computed, so their keys are forgotten.
 /// </summary>
 internal sealed class ReferenceCache(int capacity, int blockSize)
 {
@@ -23,6 +24,10 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
         public List<Entry> Cached = [];
         public int Private;
         public List<ulong> KeysLeft = [];
+
+        /// <summary>Every block in order on the step-by-step path: its entry if cached here, null if private.</summary>
+        public List<Entry?> InOrder = [];
+        public int Hits;
     }
 
     private readonly Dictionary<long, Running> _requests = [];
@@ -100,12 +105,13 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
         if (firstBlocks > free)
             return null;
 
-        var running = new Running { KeysLeft = keys.Skip(hits).ToList() };
+        var running = new Running { KeysLeft = keys.Skip(hits).ToList(), Hits = hits };
         foreach (ulong key in keys.Take(hits))
         {
             var entry = _cached.Single(e => e.Key == key);
             entry.Holders++;
             running.Cached.Add(entry);
+            running.InOrder.Add(entry);
         }
 
         var (misses, privateBlocks) = Take(running, firstBlocks);
@@ -131,6 +137,7 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
                 MakeRoom();
                 _privateSlots++;
                 running.Private++;
+                running.InOrder.Add(null);
                 privateBlocks++;
                 continue;
             }
@@ -144,11 +151,13 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
             {
                 _privateSlots++;
                 running.Private++;
+                running.InOrder.Add(null);
                 continue;
             }
             var entry = new Entry { Key = key, Holders = 1 };
             _cached.Add(entry);
             running.Cached.Add(entry);
+            running.InOrder.Add(entry);
         }
         StartedMisses += misses;
         StartedPrivate += privateBlocks;
@@ -169,6 +178,36 @@ internal sealed class ReferenceCache(int capacity, int blockSize)
                 mine[i].KeptAt = ++_clock;
         }
     }
+
+    /// <summary>Ends a started request early. Cached blocks past the first <paramref name="keepBlocks"/> are forgotten.</summary>
+    public void Release(long request, int keepBlocks)
+    {
+        var running = _requests[request];
+        foreach (var entry in running.InOrder.Skip(keepBlocks).OfType<Entry>())
+        {
+            _cached.Remove(entry);
+            running.Cached.Remove(entry);
+        }
+        Release(request);
+    }
+
+    /// <summary>
+    /// The fewest blocks an early release may keep: past the cached prefix, and past every block another
+    /// request shares, since a shared block was fully computed.
+    /// </summary>
+    public int FewestToKeep(long request)
+    {
+        var running = _requests[request];
+        int fewest = running.Hits;
+        for (int i = 0; i < running.InOrder.Count; i++)
+        {
+            if (running.InOrder[i] is { Holders: > 1 })
+                fewest = Math.Max(fewest, i + 1);
+        }
+        return fewest;
+    }
+
+    public int BlocksOf(long request) => _requests[request].InOrder.Count;
 
     public bool Contains(ulong key) => _cached.Any(e => e.Key == key);
 

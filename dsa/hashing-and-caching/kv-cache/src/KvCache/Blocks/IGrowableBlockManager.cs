@@ -46,4 +46,15 @@ public interface IGrowableBlockManager : IBlockManager
     /// hears of it. A false here isn't counted as a refusal, since the request is still running.
     /// </summary>
     bool TryGrow(long request, int blocks);
+
+    /// <summary>
+    /// Ends a request that stops before it finishes, when it is pre-empted or cancelled. Its first
+    /// <paramref name="keepBlocks"/> blocks, in order, were fully computed (or reused, or loaded) and are released
+    /// as <see cref="IBlockManager.Release"/> does. Any later block was not fully computed. vLLM caches a block
+    /// only once it is full, so here such a block loses its key and is emptied, and the policy is told it is
+    /// forgotten (never that it is kept).
+    /// Keeping every block is a plain release. Throws, changing nothing, if <paramref name="keepBlocks"/> is
+    /// below the reused prefix or above the blocks held, or if a block to forget is held by another request too.
+    /// </summary>
+    void Release(long request, int keepBlocks);
 }
