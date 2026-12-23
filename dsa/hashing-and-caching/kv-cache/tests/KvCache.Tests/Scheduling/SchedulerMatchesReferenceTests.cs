@@ -18,7 +18,7 @@ public class SchedulerMatchesReferenceTests
     /// Requests are paths down a small tree of keys (sessions sharing prefixes), with up to 3 blocks each when
     /// <paramref name="small"/> so a 7-block GPU with 3 running can't stall, and larger ones otherwise.
     /// </summary>
-    private static List<(long Arrival, ulong[] Keys, int Prompt, int Output)> Workload(int seed, int count, bool small, int maxGapMs)
+    private static List<(long Arrival, ulong[] Keys, int Prompt, int Output)> Workload(int seed, int count, bool small, int maxGapMs, int branches = 3)
     {
         var rng = new Random(seed);
         var list = new List<(long, ulong[], int, int)>();
@@ -32,7 +32,7 @@ public class SchedulerMatchesReferenceTests
             var keys = new ulong[prompt / Bs];
             ulong parent = 0;
             for (int k = 0; k < keys.Length; k++)
-                keys[k] = parent = parent * 4 + 1 + (ulong)rng.Next(3);
+                keys[k] = parent = parent * 4 + 1 + (ulong)rng.Next(branches);
             list.Add((t, keys, prompt, output));
         }
         return list;
@@ -60,22 +60,56 @@ public class SchedulerMatchesReferenceTests
     // Without chunking the budget must hold a whole returning request: prompts up to 23 and outputs up to 12.
     [InlineData(3, 10, 34, 8, false, 10, false, true)]
     [InlineData(6, 10, 7, 8, false, 200, true, true)]
-    public async Task Every_step_and_every_request_match_the_reference(
-        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked, bool recompute)
+    public Task Every_step_and_every_request_match_the_reference(
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked, bool recompute) =>
+        Compare(seed, capacity, budget, maxRunning, small, maxGapMs, chunked, recompute ? PreemptionMode.Recompute : PreemptionMode.None, 0);
+
+    /// <summary>
+    /// Swap, with swap space small enough that some victims fall back to recompute. Every step, copies included, and
+    /// every request must match.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 5, 20, 3, true, 2, false, 3)]
+    [InlineData(2, 5, 20, 3, true, 5, false, 2)]
+    [InlineData(1, 5, 6, 3, true, 2, true, 3)]
+    [InlineData(2, 5, 6, 3, true, 5, true, 2)]
+    [InlineData(3, 10, 34, 8, false, 10, false, 8)]
+    [InlineData(6, 10, 7, 8, false, 200, true, 8)]
+    // At most 2 running, so a swapped request can also be held back by the running limit.
+    [InlineData(4, 4, 4, 2, true, 1, true, 2)]
+    [InlineData(5, 4, 20, 2, true, 1, false, 2)]
+    public Task With_swap_every_step_and_every_request_match_the_reference(
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked, int swapBlocks) =>
+        Compare(seed, capacity, budget, maxRunning, small, maxGapMs, chunked, PreemptionMode.Swap, swapBlocks);
+
+    /// <summary>
+    /// Swap where every prompt follows one key chain, with chunked prefill. A request swapped out partway through its
+    /// prompt can then find more of it on the GPU when it returns, computed meanwhile by another request.
+    /// </summary>
+    [Theory]
+    [InlineData(7, 10, 5, 8, false, 3, 8)]
+    [InlineData(8, 10, 7, 8, false, 3, 8)]
+    public Task With_swap_and_one_shared_prompt_chain_every_step_matches_the_reference(
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, int swapBlocks) =>
+        Compare(seed, capacity, budget, maxRunning, small, maxGapMs, chunked: true, PreemptionMode.Swap, swapBlocks, branches: 1);
+
+    private static async Task Compare(
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked, PreemptionMode mode, int swapBlocks,
+        int branches = 3)
     {
-        var mode = recompute ? PreemptionMode.Recompute : PreemptionMode.None;
-        var work = Workload(seed, 400, small, maxGapMs);
+        bool recompute = mode != PreemptionMode.None;
+        var work = Workload(seed, 400, small, maxGapMs, branches);
 
         var steps = new List<StepRecord>();
         var cache = new PrefixCache(capacity, Bs, new LruPolicy());
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, mode)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, mode, swapBlocks)) { OnStep = steps.Add };
         var requests = work.Select((w, i) => SimRequest.From(i,
             new TraceRequest(w.Arrival, w.Keys, w.Prompt - w.Keys.Length * Bs + w.Output, w.Prompt, w.Output), Bs)).ToList();
         // A broken loop fails here with a TimeoutException instead of hanging the test run.
         await Task.Run(() => scheduler.Run(requests)).WaitAsync(TimeSpan.FromSeconds(30));
 
         // With recompute each request's keys run on past its prompt, as the scheduler makes them.
-        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning, chunked, recompute);
+        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning, chunked, mode, swapBlocks);
         var jobs = reference.Run(work.Select((w, i) => new ReferenceScheduler.Job
         {
             Id = i, Arrival = w.Arrival, Prompt = w.Prompt, Output = w.Output,
@@ -88,14 +122,15 @@ public class SchedulerMatchesReferenceTests
             var e = reference.Steps[i];
             var g = steps[i];
             Assert.Equal(
-                (e.Start, e.End, e.Batched, e.Context, e.Copies, e.Running, e.Waiting, e.Waited, e.Preempted),
-                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks, g.Preempted));
+                (e.Start, e.End, e.Batched, e.Context, e.Copies, e.Running, e.Waiting, e.Waited, e.Preempted, e.SwappedOut, e.SwappedIn),
+                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks, g.Preempted,
+                    g.SwappedOut, g.SwappedIn));
         }
         for (int i = 0; i < requests.Count; i++)
         {
             Assert.Equal(
-                (jobs[i].First, jobs[i].Finish, jobs[i].Generated, jobs[i].Preemptions),
-                (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens, requests[i].Preemptions));
+                (jobs[i].First, jobs[i].Finish, jobs[i].Generated, jobs[i].Preemptions, jobs[i].SwapOuts),
+                (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens, requests[i].Preemptions, requests[i].SwapOuts));
         }
 
         // The workloads reach the paths that matter. Hits always, waits and evictions on the small GPUs, the clock
@@ -113,8 +148,20 @@ public class SchedulerMatchesReferenceTests
             int jumps = steps.Zip(steps.Skip(1)).Count(p => p.Second.StartMs > p.First.EndMs);
             Assert.True(jumps > 20, $"only {jumps} idle jumps");
         }
+        // No hit may land on a block vLLM would not have cached yet (see EarlyHits). The step order makes this hold:
+        // a chunk stops partway through a block only when the budget is spent, and lookups come after every running
+        // request has been served in full.
+        Assert.Equal(0, reference.EarlyHits);
         int preempted = steps.Sum(s => s.Preempted);
-        if (recompute)
+        if (mode == PreemptionMode.Swap)
+        {
+            int swappedOut = steps.Sum(s => s.SwappedOut);
+            // Observed 52 to 213 swapped out per row and 2 to 56 recomputed for want of swap space. Resuming ahead of
+            // what was swapped out is rare here (0 to 1 per row); a hand-worked test in SchedulerTests pins it.
+            Assert.True(swappedOut > 40, $"only {swappedOut} swapped out");
+            Assert.True(preempted - swappedOut > 1, $"only {preempted - swappedOut} recomputed");
+        }
+        else if (recompute)
         {
             // Observed 55 to 163 pre-emptions per row, and 2 to 39 output blocks found again by a returning request
             // (LRU evicts a victim's deepest blocks, its output blocks, first, so few survive on these small GPUs).
