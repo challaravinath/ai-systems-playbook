@@ -39,36 +39,47 @@ public class SchedulerMatchesReferenceTests
     }
 
     [Theory]
-    [InlineData(1, 7, 20, 3, true, 2, false)]
-    [InlineData(2, 7, 20, 3, true, 5, false)]
-    [InlineData(3, 64, 24, 8, false, 10, false)]
-    [InlineData(4, 200, 60, 16, false, 3, false)]
-    [InlineData(5, 400, 400, 64, false, 1, false)]
-    [InlineData(6, 64, 24, 8, false, 200, false)]
+    [InlineData(1, 7, 20, 3, true, 2, false, false)]
+    [InlineData(2, 7, 20, 3, true, 5, false, false)]
+    [InlineData(3, 64, 24, 8, false, 10, false, false)]
+    [InlineData(4, 200, 60, 16, false, 3, false, false)]
+    [InlineData(5, 400, 400, 64, false, 1, false, false)]
+    [InlineData(6, 64, 24, 8, false, 200, false, false)]
     // Chunked prefill, with budgets well below the longest prompts (23 tokens) so prompts are split.
-    [InlineData(1, 7, 6, 3, true, 2, true)]
-    [InlineData(2, 7, 6, 3, true, 5, true)]
-    [InlineData(3, 64, 9, 8, false, 10, true)]
-    [InlineData(4, 200, 13, 16, false, 3, true)]
-    [InlineData(5, 400, 16, 64, false, 1, true)]
-    [InlineData(6, 64, 7, 8, false, 200, true)]
+    [InlineData(1, 7, 6, 3, true, 2, true, false)]
+    [InlineData(2, 7, 6, 3, true, 5, true, false)]
+    [InlineData(3, 64, 9, 8, false, 10, true, false)]
+    [InlineData(4, 200, 13, 16, false, 3, true, false)]
+    [InlineData(5, 400, 16, 64, false, 1, true, false)]
+    [InlineData(6, 64, 7, 8, false, 200, true, false)]
+    // Recompute pre-emption, with and without chunking, on GPUs small enough that requests are pre-empted often.
+    [InlineData(1, 5, 20, 3, true, 2, false, true)]
+    [InlineData(2, 5, 20, 3, true, 5, false, true)]
+    [InlineData(1, 5, 6, 3, true, 2, true, true)]
+    [InlineData(2, 5, 6, 3, true, 5, true, true)]
+    // Without chunking the budget must hold a whole returning request: prompts up to 23 and outputs up to 12.
+    [InlineData(3, 10, 34, 8, false, 10, false, true)]
+    [InlineData(6, 10, 7, 8, false, 200, true, true)]
     public async Task Every_step_and_every_request_match_the_reference(
-        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked)
+        int seed, int capacity, int budget, int maxRunning, bool small, int maxGapMs, bool chunked, bool recompute)
     {
+        var mode = recompute ? PreemptionMode.Recompute : PreemptionMode.None;
         var work = Workload(seed, 400, small, maxGapMs);
 
         var steps = new List<StepRecord>();
         var cache = new PrefixCache(capacity, Bs, new LruPolicy());
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked)) { OnStep = steps.Add };
+        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, mode)) { OnStep = steps.Add };
         var requests = work.Select((w, i) => SimRequest.From(i,
             new TraceRequest(w.Arrival, w.Keys, w.Prompt - w.Keys.Length * Bs + w.Output, w.Prompt, w.Output), Bs)).ToList();
         // A broken loop fails here with a TimeoutException instead of hanging the test run.
         await Task.Run(() => scheduler.Run(requests)).WaitAsync(TimeSpan.FromSeconds(30));
 
-        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning, chunked);
+        // With recompute each request's keys run on past its prompt, as the scheduler makes them.
+        var reference = new ReferenceScheduler(capacity, Bs, Cost, budget, maxRunning, chunked, recompute);
         var jobs = reference.Run(work.Select((w, i) => new ReferenceScheduler.Job
         {
-            Id = i, Arrival = w.Arrival, Keys = w.Keys.ToList(), Prompt = w.Prompt, Output = w.Output,
+            Id = i, Arrival = w.Arrival, Prompt = w.Prompt, Output = w.Output,
+            Keys = recompute ? requests[i].BlockKeys(requests[i].MostFullBlocks).ToList() : w.Keys.ToList(),
         }).ToList());
 
         Assert.Equal(reference.Steps.Count, steps.Count);
@@ -77,14 +88,14 @@ public class SchedulerMatchesReferenceTests
             var e = reference.Steps[i];
             var g = steps[i];
             Assert.Equal(
-                (e.Start, e.End, e.Batched, e.Context, e.Copies, e.Running, e.Waiting, e.Waited),
-                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks));
+                (e.Start, e.End, e.Batched, e.Context, e.Copies, e.Running, e.Waiting, e.Waited, e.Preempted),
+                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks, g.Preempted));
         }
         for (int i = 0; i < requests.Count; i++)
         {
             Assert.Equal(
-                (jobs[i].First, jobs[i].Finish, jobs[i].Generated),
-                (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens));
+                (jobs[i].First, jobs[i].Finish, jobs[i].Generated, jobs[i].Preemptions),
+                (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens, requests[i].Preemptions));
         }
 
         // The workloads reach the paths that matter. Hits always, waits and evictions on the small GPUs, the clock
@@ -102,7 +113,17 @@ public class SchedulerMatchesReferenceTests
             int jumps = steps.Zip(steps.Skip(1)).Count(p => p.Second.StartMs > p.First.EndMs);
             Assert.True(jumps > 20, $"only {jumps} idle jumps");
         }
-        if (capacity == 7)
+        int preempted = steps.Sum(s => s.Preempted);
+        if (recompute)
+        {
+            // Observed 55 to 163 pre-emptions per row, and 2 to 39 output blocks found again by a returning request
+            // (LRU evicts a victim's deepest blocks, its output blocks, first, so few survive on these small GPUs).
+            Assert.True(preempted > 40, $"only {preempted} pre-emptions");
+            Assert.True(reference.OutputBlockHits > 1, $"only {reference.OutputBlockHits} output blocks found again");
+        }
+        else
+            Assert.Equal(0, preempted);
+        if (capacity == 7 && !recompute)
             Assert.True(steps.Sum(s => s.WaitedForBlocks) > 5 && cache.Stats.Evictions > 50,
                 $"{steps.Sum(s => s.WaitedForBlocks)} waits, {cache.Stats.Evictions} evictions");
     }

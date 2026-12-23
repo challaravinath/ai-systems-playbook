@@ -21,10 +21,26 @@ namespace KvCache.Scheduling;
 /// <item>A request whose computed tokens caught up writes one output token. One that has written all its output
 /// finishes and gives its blocks back.</item>
 /// </list>
-/// Without chunked prefill a whole prompt must fit in one step's budget. A running request that can't get its
-/// blocks waits. In a step where one waited, no new request is admitted, as vLLM admits none in a step where
-/// memory ran out. A run where nothing can move, once nothing is left to arrive, stops with an error.
-/// Pre-emption comes next.
+/// Without chunked prefill a whole prompt must fit in one step's budget.
+/// <para>
+/// A running request that can't get its blocks does what <see cref="SchedulerOptions.Preemption"/> says. With
+/// none it waits. With recompute, as in vLLM V1, the latest running request is pre-empted, and again until the
+/// blocks are found or the request itself was the latest: "# Preempt the lowest-priority request." with
+/// "preempted_req = self.running[-1]" under first come first served. The victim keeps only its full blocks
+/// cached, goes to the front of the waiting queue with nothing computed, and keeps the tokens it wrote. When it
+/// starts again it looks up its prompt and its own output blocks (<see cref="SimRequest.BlockKeys"/>), and
+/// computes the rest. In a step where a request waited or was pre-empted, no new request is admitted, as vLLM
+/// admits none in a step where memory ran out ("if not preempted_reqs"). That matters most when a request
+/// pre-empts itself: its half-done block is emptied and nobody took it, so without the rule it could start again
+/// in the same step. With recompute, a request that couldn't fit even alone is refused at the
+/// start, as vLLM refuses to start when its KV cache can't hold one request of the longest length. Without
+/// chunked prefill a returning request computes everything it holds in one step, so a request that could hold
+/// more than the token budget is refused too, as vLLM refuses to start when "max_num_batched_tokens ... is
+/// smaller than max_model_len" with chunked prefill off.
+/// One gap from vLLM is known. A returning request found whole leaves its last key out, and the blocks after it
+/// then stay private, so if it is pre-empted a second time it can't find them. vLLM keeps caching them.
+/// A run where nothing can move, once nothing is left to arrive, stops with an error.
+/// </para>
 /// <para>
 /// vLLM's source notes that "When all tokens hit the cache, we must recompute the last token to obtain logits.
 /// Thus, set max_cache_hit_length to prompt_length - 1", and its block alignment makes that the whole last block.
@@ -69,6 +85,14 @@ public sealed class Scheduler
                 throw new ArgumentException($"Request {all[i].Id} uses blocks of {all[i].BlockSize}; the cache uses {_cache.BlockSize}.", nameof(requests));
             if (i > 0 && all[i].ArrivalMs < all[i - 1].ArrivalMs)
                 throw new ArgumentException("Requests must be given in arrival order.", nameof(requests));
+            // At most prompt plus output minus one tokens get KV, in this many blocks.
+            int most = all[i].BlocksFor(all[i].PromptTokens + all[i].OutputTokens - 1);
+            if (_options.Preemption == PreemptionMode.Recompute && most > _cache.Capacity)
+                throw new ArgumentException($"Request {all[i].Id} needs up to {most} blocks; the cache has {_cache.Capacity}.", nameof(requests));
+            // Without chunking a returning request may have to compute everything it holds in one step.
+            int longest = all[i].PromptTokens + all[i].OutputTokens - 1;
+            if (_options.Preemption == PreemptionMode.Recompute && !_options.ChunkedPrefill && longest > _options.TokenBudget)
+                throw new ArgumentException($"Request {all[i].Id} may need {longest} tokens in one step; the budget is {_options.TokenBudget}.", nameof(requests));
         }
 
         int next = 0;
@@ -106,8 +130,10 @@ public sealed class Scheduler
         int copies = 0;
 
         int waitedForBlocks = 0;
-        foreach (var r in _running)
+        int preempted = 0;
+        for (int i = 0; i < _running.Count; i++)
         {
+            var r = _running[i];
             int tokens = r.TokensToCompute;
             if (_options.ChunkedPrefill)
             {
@@ -122,8 +148,23 @@ public sealed class Scheduler
             int more = r.BlocksFor(r.ComputedTokens + tokens) - _held[r.Id];
             if (more > 0 && !_cache.TryGrow(r.Id, more))
             {
-                waitedForBlocks++;
-                continue;
+                if (_options.Preemption == PreemptionMode.None)
+                {
+                    waitedForBlocks++;
+                    continue;
+                }
+                // The latest running request goes, until the blocks are found or this request was the latest.
+                // Requests before this one were scheduled already, and the latest always comes after it.
+                SimRequest victim;
+                do
+                {
+                    victim = _running[^1];
+                    Preempt(victim);
+                    preempted++;
+                }
+                while (victim != r && !_cache.TryGrow(r.Id, more));
+                if (victim == r)
+                    break;
             }
             _held[r.Id] += more;
             budget -= tokens;
@@ -131,19 +172,23 @@ public sealed class Scheduler
             scheduled.Add((r, tokens));
         }
 
-        while (waitedForBlocks == 0 && _waiting.Count > 0 && _running.Count < _options.MaxRunning)
+        while (waitedForBlocks == 0 && preempted == 0 && _waiting.Count > 0 && _running.Count < _options.MaxRunning)
         {
             var r = _waiting[0];
-            var keys = r.PromptKeys;
+            // A returning request holds its prompt and the tokens it wrote. With recompute its keys run on past the
+            // prompt, so the blocks it filled can be found, and blocks it fills from now on are cached.
+            int held = r.PromptTokens + r.GeneratedTokens;
+            IReadOnlyList<ulong> keys = _options.Preemption == PreemptionMode.Recompute ? r.BlockKeys(r.MostFullBlocks) : r.PromptKeys;
             var found = _cache.Lookup(keys);
-            if ((found.OnGpu + found.Loadable) * r.BlockSize >= r.PromptTokens)
+            if ((found.OnGpu + found.Loadable) * r.BlockSize >= held)
             {
-                // Found whole. Leave the last key out so at least the last block is computed.
-                keys = keys.Take((r.PromptTokens - 1) / r.BlockSize).ToArray();
+                // Found whole. Leave the last key out so at least the last block is computed. The blocks after it
+                // are then private, so if this request is pre-empted again those can't be found.
+                keys = keys.Take((held - 1) / r.BlockSize).ToArray();
                 found = _cache.Lookup(keys);
             }
             int ready = (found.OnGpu + found.Loadable) * r.BlockSize;
-            int tokens = r.PromptTokens - ready;
+            int tokens = held - ready;
             if (_options.ChunkedPrefill)
                 tokens = Math.Min(tokens, budget);
             if (tokens == 0 || tokens > budget)
@@ -165,12 +210,14 @@ public sealed class Scheduler
         }
 
         int batched = _options.TokenBudget - budget;
+        // A pre-emption changed the state even if nothing ran. (Not reached in practice: a request alone always
+        // fits, so one that pre-empts itself comes after a request that was scheduled.)
         if (batched == 0 && copies == 0)
-            return false;
+            return preempted > 0;
 
         double start = ClockMs;
         ClockMs += _cost.StepMs(batched, context, copies, _cache.BlockSize);
-        OnStep?.Invoke(new StepRecord(_step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks));
+        OnStep?.Invoke(new StepRecord(_step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks, preempted));
 
         foreach (var (r, tokens) in scheduled)
         {
@@ -188,5 +235,18 @@ public sealed class Scheduler
             _running.Remove(r);
         }
         return true;
+    }
+
+    /// <summary>
+    /// A recompute pre-emption, as vLLM's _preempt_request: the blocks go back, keeping only the full ones cached,
+    /// and the request goes to the front of the waiting queue ("prepend_request") with nothing computed.
+    /// </summary>
+    private void Preempt(SimRequest r)
+    {
+        _cache.Release(r.Id, r.ComputedTokens / r.BlockSize);
+        _held.Remove(r.Id);
+        _running.Remove(r);
+        r.PreemptForRecompute();
+        _waiting.Insert(0, r);
     }
 }
