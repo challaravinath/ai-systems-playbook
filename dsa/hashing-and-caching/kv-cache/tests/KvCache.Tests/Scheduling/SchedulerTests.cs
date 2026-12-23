@@ -383,6 +383,61 @@ public class SchedulerTests
         Assert.Equal(Ms(1, 8, copies: 2), steps[5].EndMs - steps[5].StartMs, 9);
     }
 
+    /// <summary>
+    /// GPU of 3, budget 5, chunked. a (prompt 4, key 1), b (prompt 9, keys 1 2) and c (prompt 8, keys 1 2) all write 4
+    /// tokens. b starts with 1 token of block 2 and is swapped out in step 1 with 5 tokens computed; its half-done
+    /// block 2 is forgotten. c, with the same prompt, then fills block 2, and is itself swapped out in step 3 with both
+    /// blocks full. When b resumes in step 4 the GPU holds 8 of its tokens, more than the 5 it had: it copies nothing
+    /// back and computes 1 token instead of 4.
+    /// </summary>
+    [Fact]
+    public void With_swap_a_resuming_request_reuses_what_another_request_computed_meanwhile()
+    {
+        var (scheduler, steps) = Make(Gpu(3), budget: 5, chunked: true, preemption: PreemptionMode.Swap, swapBlocks: 20);
+        var a = Req(0, 0, input: 4, output: 4, 1);
+        var b = Req(1, 0, input: 9, output: 4, 1, 2);
+        var c = Req(2, 0, input: 8, output: 4, 1, 2);
+
+        RunWithin(scheduler, [a, b, c]);
+
+        Assert.Equal([5, 1, 5, 1, 1, 1, 1, 1, 1, 1, 1], steps.Select(s => s.BatchedTokens));
+        Assert.Equal([4L, 4, 9, 6, 8, 9, 10, 11, 8, 9, 10], steps.Select(s => s.ContextTokens));
+        Assert.Equal([0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0], steps.Select(s => s.BlocksCopied));
+        Assert.Equal([0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0], steps.Select(s => s.SwappedOut));
+        Assert.Equal([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0], steps.Select(s => s.SwappedIn));
+        Assert.Equal((0, 1, 1), (a.SwapOuts, b.SwapOuts, c.SwapOuts));
+        Assert.Equal(steps[7].EndMs, b.FinishMs);
+        Assert.Equal(steps[10].EndMs, c.FinishMs);
+    }
+
+    /// <summary>
+    /// Four requests on one prompt chain, found by a search over small cases (not worked by hand): one of them returns
+    /// from swap to find a whole block more of its prompt on the GPU than it had computed, a block another request
+    /// completes in that same step (vLLM caches a block once the tokens scheduled in the step fill it). Nothing may
+    /// be copied back for it, no step may copy a negative number of blocks, and every step must match the reference.
+    /// </summary>
+    [Fact]
+    public void With_swap_a_request_can_return_a_whole_block_ahead_and_copies_nothing_back()
+    {
+        var (scheduler, steps) = Make(Gpu(4), budget: 8, chunked: true, preemption: PreemptionMode.Swap, swapBlocks: 30);
+        List<SimRequest> requests = [Req(0, 1, 5, 3, 1), Req(1, 1, 15, 1, 1, 2, 3), Req(2, 1, 12, 3, 1, 2, 3), Req(3, 1, 4, 5, 1)];
+        var reference = new ReferenceScheduler(4, Bs, Cost, 8, 16, chunked: true, PreemptionMode.Swap, 30);
+        var jobs = reference.Run([.. requests.Select(r => new ReferenceScheduler.Job
+        {
+            Id = r.Id, Arrival = r.ArrivalMs, Keys = [.. r.BlockKeys(r.MostFullBlocks)], Prompt = r.PromptTokens, Output = r.OutputTokens,
+        })]);
+
+        RunWithin(scheduler, requests);
+
+        Assert.Equal(1, reference.SwapInsAhead);
+        Assert.All(steps, s => Assert.True(s.BlocksCopied >= 0));
+        Assert.True(steps.Sum(s => s.SwappedIn) > 0);
+        Assert.Equal(steps.Sum(s => s.SwappedOut), steps.Sum(s => s.SwappedIn));
+        Assert.Equal(reference.Steps.Select(e => (e.Batched, e.Copies, e.SwappedOut, e.SwappedIn)),
+            steps.Select(g => (g.BatchedTokens, g.BlocksCopied, g.SwappedOut, g.SwappedIn)));
+        Assert.Equal(jobs.Select(j => j.Finish), requests.Select(r => r.FinishMs));
+    }
+
     [Fact]
     public void With_swap_space_too_small_the_request_is_recomputed_instead()
     {
