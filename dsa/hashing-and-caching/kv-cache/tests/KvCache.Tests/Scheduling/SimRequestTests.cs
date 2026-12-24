@@ -23,19 +23,29 @@ public class SimRequestTests
         Assert.Null(r.FinishMs);
     }
 
+    // Writes n more tokens as the scheduler does: computes what the request holds, then writes, at times after
+    // arrival. The request's state is restored after.
+    private static void Written(SimRequest r, int n)
+    {
+        var state = r.State;
+        r.State = RequestState.Running;
+        for (int i = 0; i < n; i++)
+            Write(r, r.ArrivalMs + r.GeneratedTokens);
+        r.State = state;
+    }
+
     [Fact]
     public void Tokens_to_compute_cover_the_prompt_and_what_has_been_generated()
     {
         var r = SimRequest.From(0, Trace(1100, 9, 1, 2), blockSize: 512);
         Assert.Equal(1100, r.TokensToCompute);
 
-        r.ComputedTokens = 1100;
-        r.GeneratedTokens = 1;
+        Written(r, 1);
         Assert.Equal(1, r.TokensToCompute);
 
         // After a recompute pre-emption, the prompt and the tokens written so far are computed again.
+        Written(r, 3);
         r.ComputedTokens = 0;
-        r.GeneratedTokens = 4;
         Assert.Equal(1104, r.TokensToCompute);
     }
 
@@ -57,7 +67,7 @@ public class SimRequestTests
     {
         var r = SimRequest.From(0, Trace(512, 2, 5), blockSize: 512);
         Assert.False(r.IsDone);
-        r.GeneratedTokens = 2;
+        Written(r, 2);
         Assert.True(r.IsDone);
     }
 
@@ -68,12 +78,14 @@ public class SimRequestTests
 
         Assert.Throws<InvalidOperationException>(() => r.ComputedTokens = 1101);
         Assert.Throws<InvalidOperationException>(() => r.ComputedTokens = -1);
-        Assert.Throws<InvalidOperationException>(() => r.GeneratedTokens = 10);
-        Assert.Throws<InvalidOperationException>(() => r.GeneratedTokens = -1);
 
-        r.GeneratedTokens = 9;
+        Written(r, 9);
         r.ComputedTokens = 1109;
         Assert.Equal(0, r.TokensToCompute);
+        // A tenth token can't be written for an output of 9, and the refusal changes nothing.
+        r.State = RequestState.Running;
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(100));
+        Assert.Equal((9, 9, 42.0), (r.GeneratedTokens, r.TokenTimesMs.Count, r.FirstTokenMs));
     }
 
     // Prompt 10 tokens in blocks of 4: keys 1 and 2 for the two full blocks, 2 tokens left. Output 7: 17 in all,
@@ -151,7 +163,7 @@ public class SimRequestTests
     {
         var r = Small(id: 5);
         r.State = RequestState.Running;
-        r.GeneratedTokens = 3;
+        Written(r, 3);
         r.ComputedTokens = 12;
 
         r.PreemptForRecompute();
@@ -167,7 +179,7 @@ public class SimRequestTests
     {
         var r = Small(id: 5);
         r.State = RequestState.Running;
-        r.GeneratedTokens = 3;
+        Written(r, 3);
         r.ComputedTokens = 12;
 
         r.PreemptForSwap();
@@ -191,7 +203,7 @@ public class SimRequestTests
     {
         var r = Small(id: 5);
         r.State = from;
-        r.GeneratedTokens = 3;
+        Written(r, 3);
         r.ComputedTokens = 12;
 
         r.Cancel(atMs: 50.5);
@@ -204,7 +216,7 @@ public class SimRequestTests
         // Nothing moves it after: the scheduler must have taken it out of every queue.
         Assert.Throws<InvalidOperationException>(() => r.State = RequestState.Running);
         Assert.Throws<InvalidOperationException>(() => r.ComputedTokens = 13);
-        Assert.Throws<InvalidOperationException>(() => r.GeneratedTokens = 4);
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(60));
         Assert.Equal((RequestState.Cancelled, 12, 3), (r.State, r.ComputedTokens, r.GeneratedTokens));
     }
 
