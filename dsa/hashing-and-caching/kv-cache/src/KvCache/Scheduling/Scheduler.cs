@@ -322,11 +322,10 @@ public sealed class Scheduler
 
         foreach (var (r, tokens) in scheduled)
         {
-            r.ComputedTokens += tokens;
+            r.AddComputed(tokens);
             if (r.TokensToCompute > 0)
                 continue;
-            r.GeneratedTokens++;
-            r.FirstTokenMs ??= ClockMs;
+            r.WriteToken(ClockMs);
             if (!r.IsDone)
                 continue;
             r.FinishMs = ClockMs;
