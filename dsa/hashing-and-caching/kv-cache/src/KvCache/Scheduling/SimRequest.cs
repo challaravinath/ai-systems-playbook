@@ -79,17 +79,8 @@ public sealed class SimRequest
         }
     }
 
-    public int GeneratedTokens
-    {
-        get => _generated;
-        set
-        {
-            ThrowIfCancelled();
-            if (value < 0 || value > OutputTokens)
-                throw new InvalidOperationException($"Request {Id} can't have {value} generated tokens out of {OutputTokens}.");
-            _generated = value;
-        }
-    }
+    /// <summary>Output tokens written so far. Only <see cref="WriteToken"/> changes it, with its time.</summary>
+    public int GeneratedTokens => _generated;
 
     private RequestState _state = RequestState.Waiting;
     private int _computed;
@@ -111,7 +102,7 @@ public sealed class SimRequest
     public int SwapOuts { get; private set; }
 
     /// <summary>Simulated time the first output token was written, in milliseconds.</summary>
-    public double? FirstTokenMs { get; set; }
+    public double? FirstTokenMs { get; private set; }
 
     /// <summary>Simulated time each output token was written, in order, in milliseconds.</summary>
     public IReadOnlyList<double> TokenTimesMs => _tokenTimes;
@@ -203,10 +194,12 @@ public sealed class SimRequest
     {
         if (State != RequestState.Running || TokensToCompute != 0)
             throw new InvalidOperationException($"Request {Id} is {State} with {TokensToCompute} tokens to compute; it can't write a token.");
+        if (_generated == OutputTokens)
+            throw new InvalidOperationException($"Request {Id} has written all {OutputTokens} tokens.");
         double earliest = _tokenTimes.Count > 0 ? _tokenTimes[^1] : ArrivalMs;
         if (!double.IsFinite(atMs) || atMs < earliest)
             throw new ArgumentOutOfRangeException(nameof(atMs), atMs, $"Request {Id} can't write a token before {earliest} ms.");
-        GeneratedTokens++;
+        _generated++;
         FirstTokenMs ??= atMs;
         _tokenTimes.Add(atMs);
     }
