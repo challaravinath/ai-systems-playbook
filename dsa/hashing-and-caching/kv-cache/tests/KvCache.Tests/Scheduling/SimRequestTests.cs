@@ -235,6 +235,134 @@ public class SimRequestTests
         Assert.Throws<InvalidOperationException>(() => r.PreemptForSwap());
     }
 
+    // Computes what the request holds, then writes a token, as the scheduler does at the end of a step.
+    private static void Write(SimRequest r, double atMs)
+    {
+        r.ComputedTokens = r.PromptTokens + r.GeneratedTokens;
+        r.WriteToken(atMs);
+    }
+
+    [Fact]
+    public void Each_token_written_records_its_time()
+    {
+        var r = Small(id: 5);
+        r.State = RequestState.Running;
+        Assert.Empty(r.TokenTimesMs);
+
+        Write(r, 10);
+        Write(r, 12.5);
+        Write(r, 12.5);
+
+        Assert.Equal([10, 12.5, 12.5], r.TokenTimesMs);
+        Assert.Equal(3, r.GeneratedTokens);
+        Assert.Equal(10, r.FirstTokenMs);
+    }
+
+    [Fact]
+    public void A_token_time_must_be_real_not_before_arrival_and_not_before_the_last_token()
+    {
+        // Trace arrives at 42 ms.
+        var r = SimRequest.From(5, Trace(1100, 9, 1, 2), blockSize: 512);
+
+        // Only a running request with everything computed can write: not a waiting or swapped one, even with all
+        // computed, and not a running one with tokens left to compute.
+        r.ComputedTokens = 1100;
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(50));
+        r.State = RequestState.Swapped;
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(50));
+        r.ComputedTokens = 1000;
+        r.State = RequestState.Running;
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(50));
+        r.ComputedTokens = 1100;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.WriteToken(41));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.WriteToken(double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.WriteToken(double.PositiveInfinity));
+        r.WriteToken(50);
+        // Its new token has no KV yet, so it can't write another until that is computed.
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(51));
+        r.ComputedTokens = 1101;
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.WriteToken(49.9));
+        Assert.Equal([50.0], r.TokenTimesMs);
+
+        // No more tokens than the output, and none once cancelled.
+        var full = Small(id: 6);
+        full.State = RequestState.Running;
+        for (int i = 0; i < 7; i++)
+            Write(full, i);
+        Assert.Throws<InvalidOperationException>(() => full.WriteToken(8));
+        Assert.Equal(7, full.TokenTimesMs.Count);
+        r.Cancel(60);
+        Assert.Throws<InvalidOperationException>(() => r.WriteToken(70));
+        Assert.Single(r.TokenTimesMs);
+    }
+
+    /// <summary>
+    /// Prompt 10, block 4. The request computes 8, reuses nothing, is pre-empted (computed back to 0), then reuses one
+    /// block (4 tokens) on return and computes 6: the 4 tokens from 4 to 8 were computed before, the 2 after are new.
+    /// </summary>
+    [Fact]
+    public void Tokens_computed_again_after_a_preemption_are_counted()
+    {
+        var r = Small(id: 5);
+        r.State = RequestState.Running;
+        r.AddComputed(8);
+        Assert.Equal((8, 0), (r.ComputedTokens, r.RecomputedTokens));
+
+        r.PreemptForRecompute();
+        r.State = RequestState.Running;
+        r.ComputedTokens = 4;
+        Assert.Equal(0, r.RecomputedTokens);
+        r.AddComputed(6);
+
+        Assert.Equal((10, 4), (r.ComputedTokens, r.RecomputedTokens));
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.AddComputed(-1));
+
+        // A chunk that redoes part of what was lost counts only that part: 3 of the 8 lost, in a chunk.
+        var c = Small(id: 6);
+        c.State = RequestState.Running;
+        c.AddComputed(8);
+        c.PreemptForRecompute();
+        c.State = RequestState.Running;
+        c.AddComputed(3);
+        Assert.Equal(3, c.RecomputedTokens);
+    }
+
+    [Fact]
+    public void Tokens_reused_from_the_cache_raise_the_mark_for_counting_recomputation()
+    {
+        // Reusing 8 tokens, then pre-empted, then computing all 10: the 8 were held before, so they count.
+        var r = Small(id: 5);
+        r.State = RequestState.Running;
+        r.ComputedTokens = 8;
+        r.PreemptForRecompute();
+        r.State = RequestState.Running;
+        r.AddComputed(10);
+        Assert.Equal(8, r.RecomputedTokens);
+
+        // A swap keeps what was computed, so nothing is recomputed after it.
+        var s = Small(id: 6);
+        s.State = RequestState.Running;
+        s.AddComputed(9);
+        s.PreemptForSwap();
+        s.State = RequestState.Running;
+        s.AddComputed(1);
+        Assert.Equal(0, s.RecomputedTokens);
+
+        // Reuse on return from swap raises the mark too: after resuming with 10 reused, a later recompute of all 10
+        // counts them all.
+        var w = Small(id: 7);
+        w.State = RequestState.Running;
+        w.AddComputed(5);
+        w.PreemptForSwap();
+        w.State = RequestState.Running;
+        w.ComputedTokens = 10;
+        w.PreemptForRecompute();
+        w.State = RequestState.Running;
+        w.AddComputed(10);
+        Assert.Equal(10, w.RecomputedTokens);
+    }
+
     [Fact]
     public void A_trace_request_that_does_not_add_up_is_refused()
     {
