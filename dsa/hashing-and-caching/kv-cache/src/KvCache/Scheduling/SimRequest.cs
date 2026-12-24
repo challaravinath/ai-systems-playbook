@@ -75,6 +75,7 @@ public sealed class SimRequest
             if (value < 0 || value > PromptTokens + GeneratedTokens)
                 throw new InvalidOperationException($"Request {Id} can't have {value} computed tokens out of {PromptTokens + GeneratedTokens}.");
             _computed = value;
+            _mostHeld = Math.Max(_mostHeld, value);
         }
     }
 
@@ -93,6 +94,8 @@ public sealed class SimRequest
     private RequestState _state = RequestState.Waiting;
     private int _computed;
     private int _generated;
+    private int _mostHeld;
+    private readonly List<double> _tokenTimes = [];
 
     // A cancelled request is out of every queue; one the scheduler still moves is a bug.
     private void ThrowIfCancelled()
@@ -109,6 +112,15 @@ public sealed class SimRequest
 
     /// <summary>Simulated time the first output token was written, in milliseconds.</summary>
     public double? FirstTokenMs { get; set; }
+
+    /// <summary>Simulated time each output token was written, in order, in milliseconds.</summary>
+    public IReadOnlyList<double> TokenTimesMs => _tokenTimes;
+
+    /// <summary>
+    /// Tokens computed again after this request had them on the GPU, computed or reused, and lost them to a
+    /// recompute pre-emption.
+    /// </summary>
+    public int RecomputedTokens { get; private set; }
 
     public double? FinishMs { get; set; }
 
@@ -180,6 +192,36 @@ public sealed class SimRequest
         State = RequestState.Swapped;
         Preemptions++;
         SwapOuts++;
+    }
+
+    /// <summary>
+    /// Writes the next output token at this time: counts it, records the time, and the first token's time. Only a
+    /// running request with everything it holds computed can write one. Times can't go back, nor come before the
+    /// request arrived.
+    /// </summary>
+    public void WriteToken(double atMs)
+    {
+        if (State != RequestState.Running || TokensToCompute != 0)
+            throw new InvalidOperationException($"Request {Id} is {State} with {TokensToCompute} tokens to compute; it can't write a token.");
+        double earliest = _tokenTimes.Count > 0 ? _tokenTimes[^1] : ArrivalMs;
+        if (!double.IsFinite(atMs) || atMs < earliest)
+            throw new ArgumentOutOfRangeException(nameof(atMs), atMs, $"Request {Id} can't write a token before {earliest} ms.");
+        GeneratedTokens++;
+        FirstTokenMs ??= atMs;
+        _tokenTimes.Add(atMs);
+    }
+
+    /// <summary>
+    /// Adds tokens computed in a step. Those below the most the request has held are computed again after a
+    /// recompute pre-emption, and counted in <see cref="RecomputedTokens"/>.
+    /// </summary>
+    public void AddComputed(int tokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(tokens);
+        int before = _computed, mostHeld = _mostHeld;
+        ComputedTokens = before + tokens;
+        // Computed tokens never pass the most held, so this is never negative.
+        RecomputedTokens += Math.Min(before + tokens, mostHeld) - before;
     }
 
     /// <summary>
