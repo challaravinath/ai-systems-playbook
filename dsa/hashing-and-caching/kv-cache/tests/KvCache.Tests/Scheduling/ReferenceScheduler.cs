@@ -42,6 +42,26 @@ internal sealed class ReferenceScheduler(
         public int Preemptions;
         public int SwapOuts;
         public double? Cancelled;
+        public List<double> Times = [];
+        public int Recomputed;
+
+        // Every token position this job has had on the GPU, computed or reused. A position computed while already
+        // in here is computed a second time. The positions are always a run from 0, so this agrees with SimRequest's
+        // mark by construction; written out position by position, it checks the scheduler keeps the count.
+        public HashSet<int> Held = [];
+
+        public void Reuse(int upTo)
+        {
+            for (int p = 0; p < upTo; p++)
+                Held.Add(p);
+        }
+
+        public void Compute(int from, int count)
+        {
+            for (int p = from; p < from + count; p++)
+                if (!Held.Add(p))
+                    Recomputed++;
+        }
     }
 
     internal readonly record struct Step(
@@ -240,6 +260,7 @@ internal sealed class ReferenceScheduler(
                 running.Add(j);
                 j.Blocks = blocks;
                 j.Computed = ready;
+                j.Reuse(ready);
                 left -= tokens;
                 context += ready;
                 copies += copyBack;
@@ -273,6 +294,7 @@ internal sealed class ReferenceScheduler(
                 running.Add(j);
                 j.Blocks = blocks;
                 j.Computed = hits * blockSize;
+                j.Reuse(j.Computed);
                 OutputBlockHits += Math.Max(0, hits - j.Prompt / blockSize);
                 left -= tokens;
                 context += j.Computed;
@@ -299,11 +321,13 @@ internal sealed class ReferenceScheduler(
 
             foreach (var (j, tokens) in work)
             {
+                j.Compute(j.Computed, tokens);
                 j.Computed += tokens;
                 if (j.Computed < j.Prompt + j.Generated)
                     continue;
                 j.Generated++;
                 j.First ??= clock;
+                j.Times.Add(clock);
                 if (j.Generated < j.Output)
                     continue;
                 j.Finish = clock;
