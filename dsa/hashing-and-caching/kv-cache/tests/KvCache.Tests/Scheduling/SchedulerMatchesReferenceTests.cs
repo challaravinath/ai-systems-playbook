@@ -221,7 +221,21 @@ public class SchedulerMatchesReferenceTests
                 (jobs[i].First, jobs[i].Finish, jobs[i].Generated, jobs[i].Preemptions, jobs[i].SwapOuts, jobs[i].Cancelled),
                 (requests[i].FirstTokenMs, requests[i].FinishMs, requests[i].GeneratedTokens, requests[i].Preemptions, requests[i].SwapOuts,
                     requests[i].CancelledMs));
+            Assert.Equal(jobs[i].Times, requests[i].TokenTimesMs);
+            Assert.Equal(jobs[i].Recomputed, requests[i].RecomputedTokens);
         }
+        // Token times and recomputed tokens match per request. The reference counts recomputed tokens by the positions
+        // each job has held; those are always a run from 0, the same as SimRequest's mark, so the two agree by
+        // construction. This checks that every scheduler path keeps the count, not the definition, which the
+        // hand-worked traces pin. Observed with recompute 60 to 625 tokens recomputed per row; with swap 1 to 302,
+        // from the fallbacks; none without pre-emption.
+        int recomputed = requests.Sum(r => r.RecomputedTokens);
+        if (mode == PreemptionMode.Recompute)
+            Assert.True(recomputed > 30, $"only {recomputed} tokens recomputed");
+        if (mode == PreemptionMode.Swap)
+            Assert.True(recomputed > 0, "no tokens recomputed after a fallback");
+        if (mode == PreemptionMode.None)
+            Assert.Equal(0, recomputed);
         // No hit may land on a block vLLM would not have cached yet (see EarlyHits). The step order makes this hold:
         // a chunk stops partway through a block only when the budget is spent, and lookups come after every running
         // request has been served in full.
