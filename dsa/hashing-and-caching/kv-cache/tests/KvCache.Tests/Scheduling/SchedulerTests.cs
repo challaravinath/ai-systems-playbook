@@ -326,6 +326,10 @@ public class SchedulerTests
         Assert.Equal(steps[8].EndMs, a.FinishMs);
         Assert.Equal(steps[12].EndMs, b.FinishMs);
         Assert.Equal((3L, 1L), (cache.Stats.Admitted, cache.Stats.HitBlocks));
+        // b wrote 5 tokens, stalled from step 5 to step 8, then wrote 4 more. It had computed 8 tokens when
+        // pre-empted; on return it reused 4 (key 2) and computed 5, of which 4 it had before.
+        Assert.Equal([.. new[] { 0, 1, 2, 3, 4, 9, 10, 11, 12 }.Select(i => steps[i].EndMs)], b.TokenTimesMs);
+        Assert.Equal((0, 4), (a.RecomputedTokens, b.RecomputedTokens));
     }
 
     /// <summary>
@@ -352,6 +356,8 @@ public class SchedulerTests
         Assert.Equal(steps[7].EndMs, b.FinishMs);
         Assert.Equal(2L, cache.Stats.HitBlocks);
         Assert.Equal((6, 6), (b.GeneratedTokens, b.OutputTokens));
+        // b kept both full blocks (8 tokens), all it had computed, so nothing is computed twice.
+        Assert.Equal(0, b.RecomputedTokens);
     }
 
     /// <summary>
@@ -381,6 +387,9 @@ public class SchedulerTests
         Assert.Equal(steps[12].EndMs, b.FinishMs);
         Assert.Equal(1L, cache.Stats.HitBlocks);
         Assert.Equal(Ms(1, 8, copies: 2), steps[5].EndMs - steps[5].StartMs, 9);
+        // b's tokens stop while it is swapped out, steps 5 to 8, and nothing is computed twice.
+        Assert.Equal([.. new[] { 0, 1, 2, 3, 4, 9, 10, 11, 12 }.Select(i => steps[i].EndMs)], b.TokenTimesMs);
+        Assert.Equal(0, b.RecomputedTokens);
     }
 
     /// <summary>
@@ -790,7 +799,23 @@ public class SchedulerTests
             Assert.Equal(RequestState.Finished, r.State);
             Assert.Equal(r.OutputTokens, r.GeneratedTokens);
             Assert.True(r.FirstTokenMs > r.ArrivalMs && r.FinishMs >= r.FirstTokenMs);
+            // One time per token, each at the end of a step, first and last matching the first token and the finish.
+            Assert.Equal(r.OutputTokens, r.TokenTimesMs.Count);
+            Assert.Equal((r.FirstTokenMs, r.FinishMs), (r.TokenTimesMs[0], r.TokenTimesMs[^1]));
+            Assert.All(r.TokenTimesMs, t => Assert.Contains(steps, s => s.EndMs == t));
+            Assert.True(r.TokenTimesMs.Zip(r.TokenTimesMs.Skip(1)).All(p => p.Second > p.First));
         });
+        // Only a recompute pre-emption loses computed tokens; a swap keeps them. With none, nothing is computed twice.
+        int recomputePreemptions = steps.Sum(s => s.Preempted - s.SwappedOut);
+        if (recomputePreemptions == 0)
+            Assert.Equal(0, requests.Sum(r => r.RecomputedTokens));
+        // Observed with swap 13 to 17 tokens recomputed after 5 to 7 fallbacks. With recompute 0, 1, 2 and 9 after 6 to 9
+        // pre-emptions: most are a request pre-empting itself when it needs a new block, which is when its computed
+        // tokens fill whole blocks, so it keeps them all. Tokens are lost when another request is the victim (its
+        // half-done block), when a chunk pre-empts itself partway through a block, or when kept blocks are evicted
+        // before the request returns. The hand traces pin exact counts.
+        else if (preemption == PreemptionMode.Swap)
+            Assert.True(requests.Sum(r => r.RecomputedTokens) > 5, $"only {requests.Sum(r => r.RecomputedTokens)} recomputed");
         Assert.All(held, h => Assert.InRange(h, 0, cache.Capacity));
         Assert.Equal(0, cache.Blocks.Held);
         // Every request starts once, plus once more after each pre-emption (a swapped request starts again too).
