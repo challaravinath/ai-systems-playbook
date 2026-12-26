@@ -2,17 +2,18 @@ namespace KvCache.Scheduling;
 
 /// <summary>
 /// A model's sizes, from its published config. Step time needs only two of them, the bytes of weights a step
-/// reads and the bytes of KV each token keeps.
+/// reads and the bytes of KV each token keeps; how many KV blocks fit also needs the bytes of all its weights.
 /// </summary>
 public sealed record ModelProfile(
-    string Name, int Layers, int HiddenSize, int AttentionHeads, int KvHeads, int IntermediateSize, int VocabSize, int BytesPerValue)
+    string Name, int Layers, int HiddenSize, int AttentionHeads, int KvHeads, int IntermediateSize, int VocabSize, int BytesPerValue,
+    bool TiedEmbeddings)
 {
     /// <summary>
     /// Llama-3-8B, from its config.json (public mirror NousResearch/Meta-Llama-3-8B). It gives hidden_size 4096,
     /// num_attention_heads 32, num_hidden_layers 32, num_key_value_heads 8, intermediate_size 14336,
-    /// vocab_size 128256 and torch_dtype bfloat16.
+    /// vocab_size 128256, torch_dtype bfloat16, "tie_word_embeddings": false and "attention_bias": false.
     /// </summary>
-    public static ModelProfile Llama3_8B { get; } = new("Llama-3-8B", 32, 4096, 32, 8, 14336, 128256, 2);
+    public static ModelProfile Llama3_8B { get; } = new("Llama-3-8B", 32, 4096, 32, 8, 14336, 128256, 2, TiedEmbeddings: false);
 
     public int HeadDim => HiddenSize / AttentionHeads;
 
@@ -35,26 +36,46 @@ public sealed record ModelProfile(
             return Layers * (attention + mlp) + (double)HiddenSize * VocabSize;
         }
     }
+
+    /// <summary>
+    /// Every weight: the matrices above, the input embedding unless it shares the output projection's weights, and
+    /// the norms (two per layer and one at the end, one weight per hidden dimension each). No biases, as in Llama.
+    /// </summary>
+    public long Parameters
+    {
+        get
+        {
+            long attention = 2L * HiddenSize * HiddenSize + 2L * HiddenSize * KvHeads * HeadDim;
+            long mlp = 3L * HiddenSize * IntermediateSize;
+            long norms = 2L * HiddenSize;
+            long embeddings = (TiedEmbeddings ? 1L : 2L) * HiddenSize * VocabSize;
+            return Layers * (attention + mlp + norms) + embeddings + HiddenSize;
+        }
+    }
+
+    /// <summary>Bytes the weights take in GPU memory.</summary>
+    public long WeightBytes => Parameters * BytesPerValue;
 }
 
-/// <summary>A GPU's published speeds, plus the measured CPU to GPU copy speed. GB here means 10^9 bytes.</summary>
-public sealed record HardwareProfile(string Name, double MemoryBandwidthGBps, double PeakTflops, double HostLinkGBps)
+/// <summary>A GPU's published memory and speeds, plus the measured CPU to GPU copy speed. GB here means 10^9 bytes.</summary>
+public sealed record HardwareProfile(string Name, double MemoryBandwidthGBps, double PeakTflops, double HostLinkGBps, double MemoryGB)
 {
     /// <summary>
-    /// A100 80GB SXM. NVIDIA's A100 datasheet gives "GPU Memory Bandwidth ... 2,039GB/s" for the 80GB SXM and
-    /// "BFLOAT16 Tensor Core 312 TFLOPS" (dense, 624 is with sparsity). The host link is from CachedAttention
-    /// (arXiv 2403.19708), which states that "16 lanes of PCIe Gen4 has about 26 GB/s of effective data
-    /// transmission bandwidth".
+    /// A100 80GB SXM. NVIDIA's A100 datasheet gives "GPU Memory Bandwidth ... 2,039GB/s" for the 80GB SXM,
+    /// "GPU Memory ... 80GB" in the same column, and "BFLOAT16 Tensor Core 312 TFLOPS" (dense, 624 is with
+    /// sparsity). The host link is from CachedAttention (arXiv 2403.19708), which states that "16 lanes of PCIe
+    /// Gen4 has about 26 GB/s of effective data transmission bandwidth".
     /// </summary>
-    public static HardwareProfile A100Sxm80GB { get; } = new("A100 80GB SXM", 2039, 312, 26);
+    public static HardwareProfile A100Sxm80GB { get; } = new("A100 80GB SXM", 2039, 312, 26, 80);
 
     /// <summary>
     /// H100 80GB SXM, used to check the model against NVIDIA's own measurements. NVIDIA's H100 datasheet gives
     /// "GPU Memory Bandwidth 3.35TB/s" and "BFLOAT16 Tensor Core* 1,979 teraFLOPS" with "*With sparsity". The
     /// sheet prints no dense figure, so half of it, 989.5, is used here (NVIDIA's Hopper architecture blog gives
-    /// the same 1 to 2 split, in figures it calls preliminary). Host link as for the A100.
+    /// the same 1 to 2 split, in figures it calls preliminary). NVIDIA's H100 page gives "GPU Memory | 80GB" for
+    /// the H100 SXM. Host link as for the A100.
     /// </summary>
-    public static HardwareProfile H100Sxm80GB { get; } = new("H100 80GB SXM", 3350, 1979 / 2.0, 26);
+    public static HardwareProfile H100Sxm80GB { get; } = new("H100 80GB SXM", 3350, 1979 / 2.0, 26, 80);
 }
 
 /// <summary>
@@ -101,6 +122,25 @@ public sealed record CostModel(ModelProfile Model, HardwareProfile Hardware)
     public double KneeTokens => WeightReadMs / ComputeMsPerToken;
 
     public double KvReadMs(long tokens) => tokens * (double)Model.KvBytesPerToken / BytesPerMs;
+
+    /// <summary>
+    /// KV blocks that fit beside the weights in the GPU's published memory: an estimate from published sizes, not a
+    /// bound. vLLM, by default on CUDA, sizes the KV cache from the memory the device reports as free after loading
+    /// the weights, warming up and capturing CUDA graphs (cache.py: "the cache is sized from the memory actually free
+    /// after CUDA graph capture rather than from a profiling estimate", with gpu_memory_utilization "1.0 with the
+    /// extensible KV cache"; it "falls back to estimate-based sizing where the driver lacks VMM support"). Besides the
+    /// weights it takes off the CUDA context and other memory outside PyTorch, the activation peak and the CUDA
+    /// graphs, none of which can be known without the GPU. And the memory the device reports may differ from the
+    /// datasheet's rounded figure used here. So the real count may be somewhat higher or lower.
+    /// </summary>
+    public int KvBlocks(int blockSize)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockSize);
+        double room = Hardware.MemoryGB * 1e9 - Model.WeightBytes;
+        if (room < Model.KvBytesPerBlock(blockSize))
+            throw new InvalidOperationException($"{Model.Name} leaves no room for a KV block on {Hardware.Name}.");
+        return (int)Math.Floor(room / Model.KvBytesPerBlock(blockSize));
+    }
 
     public double CopyMs(int blocks, int blockSize) =>
         blocks * (double)Model.KvBytesPerBlock(blockSize) / (Hardware.HostLinkGBps * 1e9 / 1000);
