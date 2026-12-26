@@ -1,0 +1,149 @@
+using KvCache.Blocks;
+using KvCache.Eviction;
+using KvCache.Scheduling;
+using KvCache.Tiers;
+
+namespace KvCache.Sweep;
+
+/// <summary>How a run meets memory pressure.</summary>
+public enum Pressure
+{
+    /// <summary>Pre-empt by recompute, vLLM V1's way, on the GPU alone.</summary>
+    Recompute,
+    /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with V0's default swap space.</summary>
+    Swap,
+    /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from.</summary>
+    CpuTier,
+}
+
+/// <summary>
+/// Which of the cost model's speeds is changed, and how, for its sensitivity check. Each is changed alone: changing
+/// all of them by the same factor only rescales time, which the base speed then cancels, and would check nothing.
+/// </summary>
+public enum Speeds
+{
+    /// <summary>The published speeds with the cost model's labelled efficiencies.</summary>
+    Normal,
+    /// <summary>Compute at half speed: the batch size where arithmetic starts to cost more than reading weights halves.</summary>
+    ComputeHalf,
+    ComputeDouble,
+    /// <summary>Memory bandwidth at half speed: reading weights and KV costs twice as much.</summary>
+    BandwidthHalf,
+    /// <summary>
+    /// Memory bandwidth at double speed. With the labelled efficiency of 0.6 this is above the published peak: a
+    /// bracket on that efficiency, not a real GPU.
+    /// </summary>
+    BandwidthDouble,
+    /// <summary>The CPU to GPU link at half speed: swap and tier copies cost twice as much against recompute.</summary>
+    HostLinkHalf,
+    HostLinkDouble,
+}
+
+/// <summary>
+/// One run of the Part B sweep. <see cref="Load"/> multiplies the trace's base speed (1, 2 or 4).
+/// <see cref="GpuShare"/> is the share of <see cref="SchedulerGrid.GpuBlocks"/>'s estimate the GPU gets.
+/// </summary>
+public sealed record SchedulerCase(string Trace, double Load, Pressure Pressure, string Policy, Speeds Speeds, double GpuShare);
+
+/// <summary>
+/// The Part B sweep: Llama-3-8B on one simulated A100 80GB, replaying each trace slower than recorded (one GPU can't
+/// serve a cluster's trace at its own speed), at its base speed and 2 and 4 times faster. Every combination of how
+/// pressure is met, LRU or ARC, the cost model's speeds as published or with one of them halved or doubled
+/// (<see cref="Speeds"/>), and the GPU at all, three quarters and half of the blocks estimated to fit. The base speed
+/// is found per trace and speeds, with <see cref="Reference"/>, so each faces a load it is just able to carry.
+/// <para>
+/// Scheduler settings are vLLM's defaults for an A100 serving requests through its API server: a budget of 2048
+/// tokens a step and at most 256 requests running (arg_utils.py; the A100 is kept off the larger H100 defaults,
+/// "Setting large `max_num_batched_tokens` for A100 reduces throughput"), with chunked prefill on, as vLLM sets it
+/// for models that support it. Swap space is V0's default, "swap_space: float = 4  # GiB" (v0.6.3). Swap runs
+/// mix versions: V0 had swap but, for this model, chunked prefill off and a budget of 8192; no vLLM release ran swap
+/// with today's defaults. With 64 blocks the swap space holds a few long requests, so under pressure most swap
+/// attempts fall back to recompute (this project's choice); report swaps next to pre-emptions.
+/// </para>
+/// </summary>
+public static class SchedulerGrid
+{
+    public const int BlockSize = 512;
+    public const int TokenBudget = 2048;
+    public const int MaxRunning = 256;
+    public const bool ChunkedPrefill = true;
+    public const double SwapSpaceGiB = 4;
+
+    public static readonly IReadOnlyList<double> Loads = [1, 2, 4];
+    public static readonly IReadOnlyList<double> GpuShares = [1, 0.75, 0.5];
+    public static readonly IReadOnlyList<string> Policies = ["LRU", "ARC"];
+
+    private static readonly ModelProfile Model = ModelProfile.Llama3_8B;
+    private static readonly HardwareProfile Gpu = HardwareProfile.A100Sxm80GB;
+
+    /// <summary>Every case for these traces.</summary>
+    public static IReadOnlyList<SchedulerCase> Cases(IReadOnlyList<string> traces)
+    {
+        ArgumentNullException.ThrowIfNull(traces);
+        if (traces.Count == 0 || traces.Distinct().Count() != traces.Count)
+            throw new ArgumentException("Give each trace once, and at least one.", nameof(traces));
+
+        return [.. from trace in traces
+                   from speeds in Enum.GetValues<Speeds>()
+                   from load in Loads
+                   from pressure in Enum.GetValues<Pressure>()
+                   from policy in Policies
+                   from share in GpuShares
+                   select new SchedulerCase(trace, load, pressure, policy, speeds, share)];
+    }
+
+    /// <summary>The case a trace's base speed is found with for these speeds: recompute, LRU, the whole GPU.</summary>
+    public static SchedulerCase Reference(string trace, Speeds speeds) =>
+        new(trace, 1, Pressure.Recompute, "LRU", speeds, 1);
+
+    /// <summary>The cost model with the one speed <paramref name="speeds"/> names halved or doubled; memory stays.</summary>
+    public static CostModel Cost(Speeds speeds)
+    {
+        var hardware = speeds switch
+        {
+            Speeds.Normal => Gpu,
+            Speeds.ComputeHalf => Gpu with { PeakTflops = Gpu.PeakTflops / 2 },
+            Speeds.ComputeDouble => Gpu with { PeakTflops = Gpu.PeakTflops * 2 },
+            Speeds.BandwidthHalf => Gpu with { MemoryBandwidthGBps = Gpu.MemoryBandwidthGBps / 2 },
+            Speeds.BandwidthDouble => Gpu with { MemoryBandwidthGBps = Gpu.MemoryBandwidthGBps * 2 },
+            Speeds.HostLinkHalf => Gpu with { HostLinkGBps = Gpu.HostLinkGBps / 2 },
+            Speeds.HostLinkDouble => Gpu with { HostLinkGBps = Gpu.HostLinkGBps * 2 },
+            _ => throw new ArgumentOutOfRangeException(nameof(speeds), speeds, "Unknown speeds."),
+        };
+        return new CostModel(Model, hardware);
+    }
+
+    /// <summary>A share of the KV blocks estimated to fit beside the weights, rounded down.</summary>
+    public static int GpuBlocks(double share)
+    {
+        if (share is not (> 0 and <= 1))
+            throw new ArgumentOutOfRangeException(nameof(share), share, "A share is above 0 and at most 1.");
+        return (int)Math.Floor(share * new CostModel(Model, Gpu).KvBlocks(BlockSize));
+    }
+
+    /// <summary>V0's default swap space in blocks.</summary>
+    public static int SwapBlocks => (int)(SwapSpaceGiB * (1L << 30) / Model.KvBytesPerBlock(BlockSize));
+
+    public static SchedulerOptions Options(Pressure pressure) => pressure == Pressure.Swap
+        ? new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Swap, SwapBlocks)
+        : new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Recompute);
+
+    /// <summary>
+    /// A fresh cache for the case. With a CPU tier it holds <see cref="SweepGrid.CpuMultiple"/> times the GPU, as in
+    /// Part A's sweep.
+    /// </summary>
+    public static IGrowableBlockManager Cache(SchedulerCase c)
+    {
+        ArgumentNullException.ThrowIfNull(c);
+        int blocks = GpuBlocks(c.GpuShare);
+        IEvictionPolicy policy = c.Policy switch
+        {
+            "LRU" => new LruPolicy(),
+            "ARC" => new ArcPolicy(blocks),
+            _ => throw new ArgumentException($"Unknown policy {c.Policy}; the sweep runs LRU and ARC.", nameof(c)),
+        };
+        return c.Pressure == Pressure.CpuTier
+            ? new TieredCache(blocks, BlockSize, policy, blocks * SweepGrid.CpuMultiple)
+            : new PrefixCache(blocks, BlockSize, policy);
+    }
+}
