@@ -117,4 +117,54 @@ public class CostModelTests
         Assert.Throws<ArgumentOutOfRangeException>(() => (A100 with { BandwidthEfficiency = 0 }).StepMs(1, 0, 0, 512));
         Assert.Throws<ArgumentOutOfRangeException>(() => (A100 with { ComputeEfficiency = 1.5 }).StepMs(1, 0, 0, 512));
     }
+
+    [Fact]
+    public void Llama_3_8B_has_8_03_billion_weights_counted_from_its_config()
+    {
+        var m = ModelProfile.Llama3_8B;
+
+        // Per layer: Q and O 4096 x 4096 each, K and V 4096 x 1024 each, three MLP matrices 4096 x 14336, two norms
+        // of 4096: 218,112,000. Times 32 layers, plus separate input and output embeddings 4096 x 128256 each
+        // (tie_word_embeddings is false) and the final norm: 8,030,261,248, which the model card rounds to "8B params".
+        Assert.Equal(8_030_261_248L, m.Parameters);
+        Assert.Equal(16_060_522_496L, m.WeightBytes);
+    }
+
+    [Fact]
+    public void Tied_embeddings_are_counted_once()
+    {
+        var tied = ModelProfile.Llama3_8B with { TiedEmbeddings = true };
+
+        Assert.Equal(8_030_261_248L - 4096L * 128256, tied.Parameters);
+    }
+
+    [Fact]
+    public void Weights_take_their_bytes_per_value()
+    {
+        var eightBit = ModelProfile.Llama3_8B with { BytesPerValue = 1 };
+
+        Assert.Equal(8_030_261_248L, eightBit.WeightBytes);
+    }
+
+    [Fact]
+    public void About_952_blocks_of_512_fit_beside_llama_3_8b_in_80gb_by_published_sizes()
+    {
+        // (80e9 - 16,060,522,496 bytes of weights) / 67,108,864 bytes per block = 952.8, rounded down.
+        Assert.Equal(952, A100.KvBlocks(512));
+        // The same room in blocks of 16 (2,097,152 bytes each): 30,488.7.
+        Assert.Equal(30_488, A100.KvBlocks(16));
+        Assert.Equal(952, new CostModel(ModelProfile.Llama3_8B, HardwareProfile.H100Sxm80GB).KvBlocks(512));
+    }
+
+    [Fact]
+    public void A_gpu_too_small_for_the_weights_has_no_room_for_kv()
+    {
+        var small = new CostModel(ModelProfile.Llama3_8B, HardwareProfile.A100Sxm80GB with { MemoryGB = 16 });
+
+        Assert.Throws<InvalidOperationException>(() => small.KvBlocks(512));
+        // Room for half a block beside the weights is room for none.
+        var half = new CostModel(ModelProfile.Llama3_8B, HardwareProfile.A100Sxm80GB with { MemoryGB = (16_060_522_496 + 33_554_432) / 1e9 });
+        Assert.Throws<InvalidOperationException>(() => half.KvBlocks(512));
+        Assert.Throws<ArgumentOutOfRangeException>(() => A100.KvBlocks(0));
+    }
 }
