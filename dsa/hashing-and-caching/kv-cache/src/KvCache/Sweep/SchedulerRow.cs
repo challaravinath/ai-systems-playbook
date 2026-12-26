@@ -1,0 +1,49 @@
+namespace KvCache.Sweep;
+
+/// <summary>
+/// One run of the Part B sweep, as numbers. Times are in milliseconds of the simulated clock and describe one
+/// simulated GPU replaying the trace at <see cref="Speed"/> times its recorded speed, never the system the trace was
+/// recorded on. Latencies are over finished requests, as vLLM's benchmark counts them; percentiles are the 99th.
+/// Cache counts are in blocks. <see cref="HitBlocks"/> were found on the GPU at any admission, a request's first or
+/// its return after a recompute pre-emption, when it can find its own earlier blocks: so they mix sharing between
+/// requests with a request getting back what it lost, and aren't a measure of sharing to compare across ways of
+/// meeting pressure. With a CPU tier they are GPU hits only; <see cref="LoadedFromCpu"/> and
+/// <see cref="LoadedFromDisk"/> were moved up from below, <see cref="MovedToCpu"/> went down, and
+/// <see cref="CopiesDropped"/> were lower-tier copies thrown away because the key was computed again.
+/// <see cref="PeakHeld"/> is the most GPU blocks held at once: below <see cref="GpuBlocks"/>, the GPU's size didn't bind.
+/// <see cref="RecomputedTokens"/> are tokens a request computed again after losing them to a recompute pre-emption.
+/// </summary>
+public sealed record SchedulerRow(
+    SchedulerCase Case,
+    int GpuBlocks,
+    double BaseSpeed,
+    double Speed,
+    int Requests,
+    int SkippedForBlocks,
+    int SkippedForBudget,
+    int Completed,
+    double DurationMs,
+    double RequestsPerSecond,
+    double OutputTokensPerSecond,
+    double TtftMeanMs,
+    double TtftMedianMs,
+    double TtftP99Ms,
+    double TpotMeanMs,
+    double TpotP99Ms,
+    double ItlP99Ms,
+    double E2eMeanMs,
+    double E2eP99Ms,
+    double WaitGrowth,
+    int Preemptions,
+    int SwappedOut,
+    int SwappedIn,
+    long BlocksCopied,
+    long RecomputedTokens,
+    long HitBlocks,
+    long MissBlocks,
+    long Evictions,
+    int PeakHeld,
+    long LoadedFromCpu,
+    long LoadedFromDisk,
+    long MovedToCpu,
+    long CopiesDropped);
