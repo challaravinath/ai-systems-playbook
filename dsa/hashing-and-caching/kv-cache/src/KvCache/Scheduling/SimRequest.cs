@@ -101,6 +101,31 @@ public sealed class SimRequest
     /// <summary>Of those, the times it was swapped out.</summary>
     public int SwapOuts { get; private set; }
 
+    /// <summary>
+    /// Prompt tokens found cached when the request first started, on the GPU or loadable from a lower tier: what it
+    /// didn't have to compute because other requests had. Null until it starts. A request coming back after a
+    /// pre-emption, by recompute or by swap-in, can find its own earlier blocks, which the GPU counts as hits; those
+    /// returns aren't counted here, so summed over a run this measures sharing between requests the same way however
+    /// pressure is met. Blocks are keyed when they are taken, so a start can find blocks another request is computing
+    /// in the same step, as vLLM V1 caches blocks that will be full after the step. A request cancelled before it
+    /// ever started stays null.
+    /// </summary>
+    public int? FoundAtFirstStart { get; private set; }
+
+    /// <summary>
+    /// Notes the tokens found as a waiting request starts; kept from the first start only. Found tokens are whole
+    /// blocks and short of the prompt, since at least the last block is always computed.
+    /// </summary>
+    public void NoteStart(int foundTokens)
+    {
+        if (State != RequestState.Waiting)
+            throw new InvalidOperationException($"Request {Id} is {State}, not waiting.");
+        if (foundTokens < 0 || foundTokens >= PromptTokens + GeneratedTokens || foundTokens % BlockSize != 0)
+            throw new ArgumentOutOfRangeException(nameof(foundTokens), foundTokens,
+                $"Found tokens are whole blocks of {BlockSize}, fewer than the {PromptTokens + GeneratedTokens} held.");
+        FoundAtFirstStart ??= foundTokens;
+    }
+
     /// <summary>Simulated time the first output token was written, in milliseconds.</summary>
     public double? FirstTokenMs { get; private set; }
 
