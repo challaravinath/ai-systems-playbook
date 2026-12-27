@@ -25,65 +25,6 @@ public class BaseSpeedTests
     private static List<SimRequest> WithWaits(params double[] waits) =>
         [.. waits.Select((w, i) => Waited(i, i * 100, i * 100 + w))];
 
-    [Fact]
-    public void Wait_growth_compares_the_median_first_token_wait_of_the_last_quarter_with_the_first()
-    {
-        // 8 requests: first quarter waits 10 and 30 (median 20), last quarter 50 and 70 (median 60).
-        var requests = WithWaits(10, 30, 99, 1, 1, 99, 50, 70);
-
-        Assert.Equal(3.0, BaseSpeed.WaitGrowth(requests), 9);
-        Assert.False(BaseSpeed.KeepsUp(requests));
-    }
-
-    [Fact]
-    public void Quarters_are_taken_by_arrival_not_by_list_order()
-    {
-        var requests = WithWaits(10, 30, 99, 1, 1, 99, 50, 70);
-        requests.Reverse();
-
-        Assert.Equal(3.0, BaseSpeed.WaitGrowth(requests), 9);
-    }
-
-    [Theory]
-    [InlineData(20.0, true)]
-    [InlineData(20.000001, false)]
-    public void Up_to_twice_the_first_quarters_wait_counts_as_keeping_up(double lastMedian, bool keepsUp)
-    {
-        // 9 requests: quarters of 2 (9 / 4 rounded down), the middle request in neither.
-        var requests = WithWaits(10, 10, 5, 5, 999, 5, 5, lastMedian, lastMedian);
-
-        Assert.Equal(lastMedian / 10, BaseSpeed.WaitGrowth(requests), 9);
-        Assert.Equal(keepsUp, BaseSpeed.KeepsUp(requests));
-        Assert.Equal(2.0, BaseSpeed.MaxWaitGrowth);
-    }
-
-    [Fact]
-    public void With_a_count_not_divisible_by_four_the_middle_request_is_in_neither_quarter()
-    {
-        // 9 requests, quarters of 2: first 10 and 30 (median 20), last 70 and 90 (median 80). Quarters of 3 would
-        // give 30 and 70.
-        var requests = WithWaits(10, 30, 50, 1, 1, 1, 50, 70, 90);
-
-        Assert.Equal(4.0, BaseSpeed.WaitGrowth(requests), 9);
-    }
-
-    [Fact]
-    public void Only_finished_requests_count_and_four_are_needed()
-    {
-        var requests = WithWaits(10, 10, 10, 10);
-        // A cancelled request that waited 10,000 ms for a token would make the last quarter wait far longer.
-        var cancelled = SimRequest.From(9, new TraceRequest(1000, [1UL], 2 + 1, 5, 2), Bs);
-        cancelled.State = RequestState.Running;
-        cancelled.ComputedTokens = cancelled.PromptTokens;
-        cancelled.WriteToken(11_000);
-        cancelled.Cancel(11_001);
-        requests.Add(cancelled);
-
-        Assert.Equal(1.0, BaseSpeed.WaitGrowth(requests), 9);
-        Assert.Throws<ArgumentException>(() => BaseSpeed.WaitGrowth(WithWaits(10, 10, 10)));
-        Assert.Throws<ArgumentNullException>(() => BaseSpeed.WaitGrowth(null!));
-    }
-
     [Theory]
     [InlineData(3.7)]
     [InlineData(0.05)]
@@ -122,25 +63,6 @@ public class BaseSpeedTests
         Assert.Throws<ArgumentNullException>(() => BaseSpeed.Find(null!, 0.1, 10));
     }
 
-    [Fact]
-    public void On_a_real_scheduler_run_the_base_speed_keeps_up_and_a_little_faster_does_not()
-    {
-        // 200 alike requests, one every 10 ms at speed 1: prompt 1,024 tokens, output 16. One step reading 1,024
-        // prompt tokens takes longer than 10 ms, so at full speed the queue grows.
-        var trace = Enumerable.Range(0, 200)
-            .Select(i => new TraceRequest(i * 10L, [.. Enumerable.Range(0, 256).Select(k => (ulong)(i * 1000 + k + 1))], 16, 1024, 16))
-            .ToList();
-        var options = new SchedulerOptions(8192, 64, true, PreemptionMode.Recompute);
-        bool KeepsUpAt(double speed) =>
-            BaseSpeed.KeepsUp(SchedulerReplay.Run(new PrefixCache(4096, Bs, new LruPolicy()), Cost, options, trace, speed).Requests);
-
-        double found = BaseSpeed.Find(KeepsUpAt, 0.01, 1, tolerance: 0.02);
-
-        Assert.True(KeepsUpAt(found));
-        Assert.False(KeepsUpAt(found * 1.02 * 1.02));
-        Assert.InRange(found, 0.01, 1);
-    }
-
     // Queue-free waits of 10 for every request, by id.
     private static Dictionary<long, double> Free(int count, double wait = 10) =>
         Enumerable.Range(0, count).ToDictionary(i => (long)i, _ => wait);
@@ -158,10 +80,10 @@ public class BaseSpeedTests
     [Fact]
     public void A_queue_that_is_long_all_along_but_does_not_grow_is_not_keeping_up()
     {
-        // Every request waits about 100 against a queue-free 10: the first rule saw no growth and passed it.
+        // Every request waits about 100 against a queue-free 10. The first rule compared the last quarter's median
+        // wait with the first's (100 against 105 here) and passed it.
         var requests = WithWaits(100, 110, 90, 105, 95, 100, 110, 90);
 
-        Assert.True(BaseSpeed.KeepsUp(requests));
         Assert.Equal(10.5, BaseSpeed.TtftGrowth(requests, Free(8)), 9);   // quarter medians 10.5, 9.75, 9.75, 10
         Assert.False(BaseSpeed.KeepsUp(requests, Free(8)));
     }
@@ -210,6 +132,22 @@ public class BaseSpeedTests
         var three = WithWaits(10, 10, 10);
         three.Add(SimRequest.From(3, new TraceRequest(300, [1UL], 2, 5, 1), Bs));   // still waiting
         Assert.Throws<ArgumentException>(() => BaseSpeed.TtftGrowth(three, Free(4)));
+
+        // A cancelled request that waited 10,000 ms for a token would make the last quarter look slowed.
+        var four = WithWaits(10, 10, 10, 10);
+        var cancelled = SimRequest.From(9, new TraceRequest(1000, [1UL], 2 + 1, 5, 2), Bs);
+        cancelled.State = RequestState.Running;
+        cancelled.ComputedTokens = cancelled.PromptTokens;
+        cancelled.WriteToken(11_000);
+        cancelled.Cancel(11_001);
+        four.Add(cancelled);
+        var free = Free(4);
+        free[9] = 10;
+        Assert.Equal(1.0, BaseSpeed.TtftGrowth(four, free), 9);
+
+        Assert.Throws<ArgumentNullException>(() => BaseSpeed.TtftGrowth(null!, Free(4)));
+        Assert.Throws<ArgumentNullException>(() => BaseSpeed.TtftGrowth(four, null!));
+        Assert.Throws<ArgumentNullException>(() => BaseSpeed.QueueFree(null!));
     }
 
     [Fact]
@@ -230,10 +168,10 @@ public class BaseSpeedTests
     }
 
     [Fact]
-    public void On_a_real_scheduler_run_the_new_rule_finds_a_speed_no_faster_than_the_old()
+    public void On_a_real_scheduler_run_the_base_speed_keeps_up_and_a_little_faster_does_not()
     {
-        // The trace above. At the first rule's speed the queue can already be long; the new rule also asks that the
-        // median request of every quarter waits no more than twice as long as with no queue.
+        // 200 alike requests, one every 10 ms at speed 1: prompt 1,024 tokens, output 16. One step reading 1,024
+        // prompt tokens takes longer than 10 ms, so at full speed the queue grows.
         var trace = Enumerable.Range(0, 200)
             .Select(i => new TraceRequest(i * 10L, [.. Enumerable.Range(0, 256).Select(k => (ulong)(i * 1000 + k + 1))], 16, 1024, 16))
             .ToList();
@@ -242,10 +180,9 @@ public class BaseSpeedTests
         var free = BaseSpeed.QueueFree(At(0.001));
 
         double found = BaseSpeed.Find(s => BaseSpeed.KeepsUp(At(s), free), 0.001, 1, tolerance: 0.02);
-        double old = BaseSpeed.Find(s => BaseSpeed.KeepsUp(At(s)), 0.001, 1, tolerance: 0.02);
 
         Assert.True(BaseSpeed.TtftGrowth(At(found), free) <= 2);
         Assert.True(BaseSpeed.TtftGrowth(At(found * 1.02 * 1.02), free) > 2);
-        Assert.True(found <= old, $"new {found}, old {old}");
+        Assert.InRange(found, 0.001, 1);
     }
 }

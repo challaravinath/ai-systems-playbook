@@ -11,65 +11,27 @@ namespace KvCache.Scheduling;
 /// queue that is long all along but doesn't grow, as near capacity, shows in every quarter, and a quarter of light
 /// traffic can't hide a long queue in another. Each request against its own wait keeps long prompts, slow with no
 /// queue at all, from reading as a queue. The factor of 2 is this project's choice, not a published threshold.
-/// This rule replaced the one below after a smoke run on the Mooncake traces, before the sweep's results were taken:
-/// at the speed the first rule chose, the conversation trace's median first-token wait was 74 to 202 seconds in
-/// every eighth of the trace with 40 to 127 requests waiting, against 5 to 6 seconds at half that speed. The queue
-/// was long all along without growing, which the first rule can't see.
+/// This rule replaced a first one, which compared the median first-token wait of the trace's last quarter with its
+/// first quarter's, after a smoke run on the Mooncake traces, before the sweep's results were taken: at the speed the
+/// first rule chose, the conversation trace's median first-token wait was 74 to 202 seconds in every eighth of the
+/// trace with 40 to 127 requests waiting, against 5 to 6 seconds at half that speed. The queue was long all along
+/// without growing, which the first rule can't see.
 /// </para>
 /// <para>
 /// Its limits. The slow replay keeps the trace's own bursts (requests recorded at the same time still arrive
 /// together), so a request's queue-free wait can include a burst's queue: at speed 0.001 the Mooncake traces still had
 /// up to 27 (conversation) and 43 (tool agent) requests waiting, with some waiting in 6.5% of steps. The request then
-/// waits that long in both runs, and the ratio counts only the extra. A median passes a quarter where up to half the requests wait long, so
-/// a tail of long waits needs the p99 columns.
-/// </para>
-/// <para>
-/// The first rule, kept until the sweep switches: the requests in the last quarter of the trace,
-/// by arrival, wait at most <see cref="MaxWaitGrowth"/> times as long for their first token as those in the first
-/// quarter (median of each). A growing queue makes later requests wait longer and longer, so this tests whether the
-/// wait rises with arrival order. The factor of 2 is this project's choice, not a published threshold.
-/// </para>
-/// <para>
-/// Its limits. It assumes the load is about even across the trace: a burst at the start makes the first quarter
-/// wait long too and can hide a growing queue, and light traffic at the end can do the same. It tells overloaded
-/// from not, not how badly: when the queue grows from the start, the medians sit near the 1/8 and 7/8 points of the
-/// trace, so the ratio levels off below 7 however heavy the load. And growth smaller than the factor allows passes,
-/// which matters most for short traces.
+/// waits that long in both runs, and the ratio counts only the extra. A median passes a quarter where up to half the
+/// requests wait long, so a tail of long waits needs the p99 columns.
 /// </para>
 /// </summary>
 public static class BaseSpeed
 {
-    /// <summary>How much longer the last quarter may wait than the first and still count as keeping up.</summary>
-    public const double MaxWaitGrowth = 2;
-
     /// <summary>How many times its queue-free wait a quarter's median request may wait and still count as keeping up.</summary>
     public const double MaxTtftGrowth = 2;
 
     /// <summary>The finest tolerance the search takes; much finer and the two ends of the range can't be told apart.</summary>
     public const double MinTolerance = 1e-9;
-
-    /// <summary>
-    /// The median wait for the first token of the last quarter of the finished requests, by arrival, over that of the
-    /// first quarter. Each quarter is a quarter of the count, rounded down, so with a count not divisible by 4 the
-    /// requests in the middle are in neither.
-    /// </summary>
-    public static double WaitGrowth(IReadOnlyList<SimRequest> requests)
-    {
-        ArgumentNullException.ThrowIfNull(requests);
-        var done = requests.Where(r => r.State == RequestState.Finished).OrderBy(r => r.ArrivalMs).ThenBy(r => r.Id).ToList();
-        if (done.Count < 4)
-            throw new ArgumentException($"Only {done.Count} finished requests; at least 4 are needed for quarters.", nameof(requests));
-
-        int quarter = done.Count / 4;
-        double first = MedianWait(done.Take(quarter));
-        double last = MedianWait(done.Skip(done.Count - quarter));
-        if (first == 0)
-            return last == 0 ? 1 : double.PositiveInfinity;
-        return last / first;
-    }
-
-    /// <summary>Whether a run kept up with its trace, by the first rule.</summary>
-    public static bool KeepsUp(IReadOnlyList<SimRequest> requests) => WaitGrowth(requests) <= MaxWaitGrowth;
 
     /// <summary>Each finished request's wait for its first token, by id: run it on a replay slow enough to barely queue.</summary>
     public static IReadOnlyDictionary<long, double> QueueFree(IReadOnlyList<SimRequest> slowRun)
@@ -140,7 +102,4 @@ public static class BaseSpeed
     }
 
     private static double Wait(SimRequest r) => r.TokenTimesMs[0] - r.ArrivalMs;
-
-    private static double MedianWait(IEnumerable<SimRequest> requests) =>
-        RunMetrics.Summarize([.. requests.Select(Wait)], []).Median;
 }
