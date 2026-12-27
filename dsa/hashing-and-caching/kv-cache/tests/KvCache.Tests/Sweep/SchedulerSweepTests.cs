@@ -52,6 +52,9 @@ public class SchedulerSweepTests
         Assert.Equal((cache.Stats.HitBlocks, cache.Stats.MissBlocks, cache.Stats.Evictions), (row.HitBlocks, row.MissBlocks, row.Evictions));
         Assert.Equal((0L, 0L), (row.LoadedFromCpu, row.LoadedFromDisk));
         Assert.True(row.HitBlocks > 0, "the shared first block should be found");
+        Assert.Equal(run.Requests.Sum(r => (long)r.FoundAtFirstStart!.Value), row.FoundAtFirstStart);
+        // Every request but the first finds the shared block when it starts.
+        Assert.Equal(39L * 512, row.FoundAtFirstStart);
     }
 
     [Fact]
@@ -114,7 +117,39 @@ public class SchedulerSweepTests
         var row = SchedulerSweep.Row(c, 22, 0.5, 1.0, run, 2.5, stats, tiers);
 
         Assert.Equal(new SchedulerRow(c, 22, 0.5, 1.0, 0, 14, 15, 1, 3, 4, 5, 10, 10.2, 10.3, 20, 20.3, 30.3, 40, 40.3, 2.5,
-            6, 7, 8, 9, 11, 16, 17, 18, 23, 19, 21, 24, 25), row);
+            6, 7, 8, 9, 11, 0, 16, 17, 18, 23, 19, 21, 24, 25), row);
+    }
+
+    [Fact]
+    public void A_sweep_stops_before_any_case_when_a_control_misses_part_as_bound()
+    {
+        // Two requests with the same two-block prompt, ending on a block: the scheduler computes the second's last
+        // block again (vLLM's full-hit rule), so it hits one block fewer than Part A's bound.
+        IReadOnlyList<TraceRequest> whole = [new(0, [1UL, 2UL], 4, 1024, 4), new(10, [1UL, 2UL], 4, 1024, 4)];
+        var traces = new Dictionary<string, IReadOnlyList<TraceRequest>> { ["whole"] = whole };
+        var seen = new List<SchedulerRow>();
+
+        var e = Assert.Throws<InvalidOperationException>(() =>
+            SchedulerSweep.Run(traces, [new SchedulerCase("whole", 1, Pressure.Recompute, "LRU", Speeds.Normal, 1)], seen.Add));
+
+        Assert.Contains("whole control: 1 hits with nothing evicted, against Part A's bound of 2", e.Message);
+        Assert.Empty(seen);
+    }
+
+    [Fact]
+    public void A_sweep_stops_on_a_row_that_breaks_a_rule_after_handing_it_out()
+    {
+        // One request of 600 blocks: the whole GPU (952) runs it, so the base speed is found, but half (476) can't.
+        IReadOnlyList<TraceRequest> big = [.. Small, new(4_000, [.. Enumerable.Range(0, 600).Select(k => (ulong)(5_000_000 + k))], 100 + 20, 600 * 512 + 100, 20)];
+        var traces = new Dictionary<string, IReadOnlyList<TraceRequest>> { ["big"] = big };
+        var seen = new List<SchedulerRow>();
+
+        var e = Assert.Throws<InvalidOperationException>(() => SchedulerSweep.Run(traces,
+            [new SchedulerCase("big", 1, Pressure.Recompute, "LRU", Speeds.Normal, 1), new SchedulerCase("big", 1, Pressure.Recompute, "LRU", Speeds.Normal, 0.5)],
+            seen.Add));
+
+        Assert.Contains("skipped rule broken, 1 skipped for blocks", e.Message);
+        Assert.Equal([1.0, 0.5], seen.Select(r => r.Case.GpuShare));
     }
 
     [Fact]
