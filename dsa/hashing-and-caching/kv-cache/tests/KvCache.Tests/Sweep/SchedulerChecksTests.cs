@@ -12,7 +12,7 @@ public class SchedulerChecksTests
         Requests: 100, SkippedForBlocks: 0, SkippedForBudget: 0, Completed: 100,
         DurationMs: 1, RequestsPerSecond: 1, OutputTokensPerSecond: 1,
         TtftMeanMs: 1, TtftMedianMs: 1, TtftP99Ms: 1, TpotMeanMs: 1, TpotP99Ms: 1, ItlP99Ms: 1, E2eMeanMs: 1, E2eP99Ms: 1,
-        WaitGrowth: 3, Preemptions: 5, SwappedOut: 0, SwappedIn: 0, BlocksCopied: 0, RecomputedTokens: 10,
+        TtftGrowth: 3, Preemptions: 5, SwappedOut: 0, SwappedIn: 0, BlocksCopied: 0, RecomputedTokens: 10,
         FoundAtFirstStart: 40 * 512, HitBlocks: 50, MissBlocks: 70, Evictions: 9, PeakHeld: 952,
         LoadedFromCpu: 0, LoadedFromDisk: 0, MovedToCpu: 0, CopiesDropped: 0);
 
@@ -43,7 +43,7 @@ public class SchedulerChecksTests
         { "found", Healthy() with { FoundAtFirstStart = 51 * 512 } },
         { "found", Healthy() with { Preemptions = 0, RecomputedTokens = 0, FoundAtFirstStart = 49 * 512 } },
         { "found", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, FoundAtFirstStart = 55 * 512 } },
-        { "keeps up", Healthy(load: 1) with { WaitGrowth = 2.5 } },
+        { "keeps up", Healthy(load: 1) with { TtftGrowth = 2.5 } },
     };
 
     [Theory]
@@ -58,11 +58,11 @@ public class SchedulerChecksTests
     }
 
     [Fact]
-    public void Wait_growth_is_held_to_the_rule_only_in_the_reference_case()
+    public void Ttft_growth_is_held_to_the_rule_only_in_the_reference_case()
     {
         // At load 1 the reference case kept up by construction; other cases at load 1 may not, and that's a result.
-        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.Swap, load: 1) with { WaitGrowth = 9, SwappedOut = 1, SwappedIn = 1 }));
-        Assert.Empty(SchedulerChecks.Problems(Healthy(load: 1) with { WaitGrowth = 2 }));
+        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.Swap, load: 1) with { TtftGrowth = 9, SwappedOut = 1, SwappedIn = 1 }));
+        Assert.Empty(SchedulerChecks.Problems(Healthy(load: 1) with { TtftGrowth = 2 }));
     }
 
     [Fact]

@@ -46,8 +46,8 @@ public static class SchedulerChecks
         if (row.FoundAtFirstStart > ceiling || (row.Preemptions == 0 && row.FoundAtFirstStart != ceiling))
             Add("found", $"{row.FoundAtFirstStart} tokens found at first starts against {ceiling} in hits and loads");
         // The base speed is where the reference case keeps up, so at load 1 it must.
-        if (row.Case == SchedulerGrid.Reference(row.Case.Trace, row.Case.Speeds) && !(row.WaitGrowth <= BaseSpeed.MaxWaitGrowth))
-            Add("keeps up", $"the reference case's wait grew {row.WaitGrowth:0.###} times at its base speed");
+        if (row.Case == SchedulerGrid.Reference(row.Case.Trace, row.Case.Speeds) && !(row.TtftGrowth <= BaseSpeed.MaxTtftGrowth))
+            Add("keeps up", $"the reference case's median request waited {row.TtftGrowth:0.###} times its queue-free wait at its base speed");
         return problems;
     }
 

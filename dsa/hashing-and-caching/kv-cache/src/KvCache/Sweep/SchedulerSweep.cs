@@ -6,6 +6,13 @@ using KvCache.Traces;
 namespace KvCache.Sweep;
 
 /// <summary>
+/// A trace's base speed for one set of <see cref="Speeds"/>, and each request's queue-free first-token wait in the
+/// reference case, from the replay at <see cref="SchedulerSweep.SlowestSpeed"/>: every case on this trace and speeds
+/// is measured against those same waits.
+/// </summary>
+public sealed record BaseLoad(double Speed, IReadOnlyDictionary<long, double> QueueFree);
+
+/// <summary>
 /// Runs the Part B sweep. For each trace and <see cref="Speeds"/> it first finds the base speed, with the grid's
 /// reference case and <see cref="BaseSpeed"/>'s rule, searching from <see cref="SlowestSpeed"/> to
 /// <see cref="FastestSpeed"/>; then it runs every case at its base speed times its load, each on a fresh cache.
@@ -19,30 +26,37 @@ public static class SchedulerSweep
     public const double SlowestSpeed = 0.001;
     public const double FastestSpeed = 1000;
 
-    /// <summary>The fastest speed at which the reference case for these speeds keeps up with the trace.</summary>
-    public static double BaseSpeedFor(IReadOnlyList<TraceRequest> trace, string name, Speeds speeds)
+    /// <summary>
+    /// The fastest speed at which the reference case for these speeds keeps up with the trace, by
+    /// <see cref="BaseSpeed"/>'s rule against the queue-free waits of the replay at <see cref="SlowestSpeed"/>. That
+    /// replay is its own queue-free run, so the search's slow end always keeps up.
+    /// </summary>
+    public static BaseLoad BaseFor(IReadOnlyList<TraceRequest> trace, string name, Speeds speeds)
     {
         ArgumentNullException.ThrowIfNull(trace);
         var reference = SchedulerGrid.Reference(name, speeds);
-        return BaseSpeed.Find(
-            speed => BaseSpeed.KeepsUp(Replay(reference, trace, speed).Run.Requests),
+        var queueFree = BaseSpeed.QueueFree(Replay(reference, trace, SlowestSpeed).Run.Requests);
+        double speed = BaseSpeed.Find(
+            s => BaseSpeed.KeepsUp(Replay(reference, trace, s).Run.Requests, queueFree),
             SlowestSpeed, FastestSpeed);
+        return new BaseLoad(speed, queueFree);
     }
 
-    /// <summary>Runs one case at <paramref name="baseSpeed"/> times its load.</summary>
-    public static SchedulerRow RunCase(SchedulerCase c, IReadOnlyList<TraceRequest> trace, double baseSpeed)
+    /// <summary>Runs one case at the base speed times its load.</summary>
+    public static SchedulerRow RunCase(SchedulerCase c, IReadOnlyList<TraceRequest> trace, BaseLoad baseLoad)
     {
         ArgumentNullException.ThrowIfNull(c);
         ArgumentNullException.ThrowIfNull(trace);
-        double speed = baseSpeed * c.Load;
+        ArgumentNullException.ThrowIfNull(baseLoad);
+        double speed = baseLoad.Speed * c.Load;
         var (cache, run) = Replay(c, trace, speed);
-        return Row(c, cache.Capacity, baseSpeed, speed, run, BaseSpeed.WaitGrowth(run.Requests), cache.Stats,
+        return Row(c, cache.Capacity, baseLoad.Speed, speed, run, BaseSpeed.TtftGrowth(run.Requests, baseLoad.QueueFree), cache.Stats,
             (cache as TieredCache)?.Tiers ?? new TierStats());
     }
 
     /// <summary>Puts one run's numbers into a row, each in its own column.</summary>
     internal static SchedulerRow Row(
-        SchedulerCase c, int gpuBlocks, double baseSpeed, double speed, SchedulerRun run, double waitGrowth, CacheStats stats, TierStats tiers)
+        SchedulerCase c, int gpuBlocks, double baseSpeed, double speed, SchedulerRun run, double ttftGrowth, CacheStats stats, TierStats tiers)
     {
         var m = run.Metrics;
         return new SchedulerRow(
@@ -65,7 +79,7 @@ public static class SchedulerSweep
             m.ItlMs.Percentiles[0].Value,
             m.E2eMs.Mean,
             m.E2eMs.Percentiles[0].Value,
-            waitGrowth,
+            ttftGrowth,
             m.Preemptions,
             m.SwappedOut,
             m.SwappedIn,
@@ -102,15 +116,15 @@ public static class SchedulerSweep
                 throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
         }
 
-        var baseSpeeds = new Dictionary<(string, Speeds), double>();
+        var bases = new Dictionary<(string, Speeds), BaseLoad>();
         foreach (var c in cases)
-            if (!baseSpeeds.ContainsKey((c.Trace, c.Speeds)))
-                baseSpeeds[(c.Trace, c.Speeds)] = BaseSpeedFor(traces[c.Trace], c.Trace, c.Speeds);
+            if (!bases.ContainsKey((c.Trace, c.Speeds)))
+                bases[(c.Trace, c.Speeds)] = BaseFor(traces[c.Trace], c.Trace, c.Speeds);
 
         var rows = new List<SchedulerRow>();
         foreach (var c in cases)
         {
-            var row = RunCase(c, traces[c.Trace], baseSpeeds[(c.Trace, c.Speeds)]);
+            var row = RunCase(c, traces[c.Trace], bases[(c.Trace, c.Speeds)]);
             rows.Add(row);
             onRow?.Invoke(row);
             var broken = SchedulerChecks.Problems(row);
