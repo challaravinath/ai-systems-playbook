@@ -10,6 +10,9 @@ namespace KvCache.Sweep;
 /// reference case and <see cref="BaseSpeed"/>'s rule, searching from <see cref="SlowestSpeed"/> to
 /// <see cref="FastestSpeed"/>; then it runs every case at its base speed times its load, each on a fresh cache.
 /// All base speeds are found before any case runs, so a trace the rule can't fit fails the sweep at its start.
+/// Before those, each trace's control run (<see cref="SchedulerChecks.Control"/>) must match Part A; and each row must
+/// keep <see cref="SchedulerChecks.Problems"/>'s rules, checked after the row is handed out so it is kept as evidence.
+/// A broken rule stops the sweep.
 /// </summary>
 public static class SchedulerSweep
 {
@@ -68,6 +71,7 @@ public static class SchedulerSweep
             m.SwappedIn,
             m.BlocksCopied,
             m.RecomputedTokens,
+            run.Requests.Sum(r => (long)(r.FoundAtFirstStart ?? 0)),
             stats.HitBlocks,
             stats.MissBlocks,
             stats.Evictions,
@@ -91,6 +95,13 @@ public static class SchedulerSweep
             if (!traces.ContainsKey(c.Trace))
                 throw new ArgumentException($"No trace named {c.Trace}.", nameof(cases));
 
+        foreach (string name in cases.Select(c => c.Trace).Distinct())
+        {
+            var problems = SchedulerChecks.ControlProblems(name, SchedulerChecks.Control(traces[name]));
+            if (problems.Count > 0)
+                throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+
         var baseSpeeds = new Dictionary<(string, Speeds), double>();
         foreach (var c in cases)
             if (!baseSpeeds.ContainsKey((c.Trace, c.Speeds)))
@@ -102,6 +113,9 @@ public static class SchedulerSweep
             var row = RunCase(c, traces[c.Trace], baseSpeeds[(c.Trace, c.Speeds)]);
             rows.Add(row);
             onRow?.Invoke(row);
+            var broken = SchedulerChecks.Problems(row);
+            if (broken.Count > 0)
+                throw new InvalidOperationException(string.Join(Environment.NewLine, broken));
         }
         return rows;
     }
