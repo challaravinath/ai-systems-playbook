@@ -398,4 +398,45 @@ public class SimRequestTests
         Assert.Throws<ArgumentNullException>(() => SimRequest.From(0, null!, 512));
         Assert.Throws<ArgumentOutOfRangeException>(() => SimRequest.From(0, Trace(512, 1, 5), 0));
     }
+
+    [Fact]
+    public void Found_at_first_start_is_kept_from_the_first_start_only()
+    {
+        var r = Small(1);
+        Assert.Null(r.FoundAtFirstStart);
+
+        r.NoteStart(4);
+        r.State = RequestState.Running;
+        r.PreemptForRecompute();
+        r.NoteStart(8);
+
+        Assert.Equal(4, r.FoundAtFirstStart);
+    }
+
+    [Theory]
+    [InlineData(-4)]
+    [InlineData(10)]
+    [InlineData(3)]
+    public void Found_tokens_are_whole_blocks_short_of_the_prompt(int tokens)
+    {
+        // Small's prompt is 10 tokens in blocks of 4: 0, 4 or 8 can be found; never all of it, nor part of a block.
+        Assert.Throws<ArgumentOutOfRangeException>(() => Small(1).NoteStart(tokens));
+    }
+
+    [Fact]
+    public void A_prompt_of_whole_blocks_can_never_be_found_whole()
+    {
+        var r = SimRequest.From(1, new TraceRequest(0, [1UL, 2UL], PrivateTokens: 1, InputTokens: 8, OutputTokens: 1), blockSize: 4);
+        Assert.Throws<ArgumentOutOfRangeException>(() => r.NoteStart(8));
+        r.NoteStart(4);
+        Assert.Equal(4, r.FoundAtFirstStart);
+    }
+
+    [Fact]
+    public void Only_a_waiting_request_can_start()
+    {
+        var r = Small(1);
+        r.State = RequestState.Running;
+        Assert.Throws<InvalidOperationException>(() => r.NoteStart(0));
+    }
 }

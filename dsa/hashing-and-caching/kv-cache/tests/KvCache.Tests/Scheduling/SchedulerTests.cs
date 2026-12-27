@@ -124,12 +124,55 @@ public class SchedulerTests
         // GPU of 2: the second request's two blocks evict keys 2 and 1 to the CPU.
         var cache = new TieredCache(2, Bs, new LruPolicy(), cpuCapacity: 8);
         var (scheduler, steps) = Make(cache);
-        scheduler.Run([Req(0, 0, 8, 1, 1, 2), Req(1, 1_000, 8, 1, 5, 6), Req(2, 2_000, 8, 1, 1, 2)]);
+        var requests = new List<SimRequest> { Req(0, 0, 8, 1, 1, 2), Req(1, 1_000, 8, 1, 5, 6), Req(2, 2_000, 8, 1, 1, 2) };
+        scheduler.Run(requests);
 
         var last = steps[^1];
         Assert.Equal((Bs, 4L, 1), (last.BatchedTokens, last.ContextTokens, last.BlocksCopied));
         Assert.Equal(1, cache.Tiers.LoadedFromCpu);
+        // A block loaded from below isn't computed, so it counts as found.
+        Assert.Equal([0, 0, Bs], requests.Select(r => r.FoundAtFirstStart!.Value));
         Assert.True(cache.OnCpu(2), "the last block's copy stays where it is");
+    }
+
+    [Fact]
+    public void A_request_records_the_prompt_it_found_when_it_first_started()
+    {
+        // b shares a's two blocks and has one of its own; c finds all of a's prompt, so its last block is computed.
+        var cache = Gpu(16);
+        var (scheduler, _) = Make(cache);
+        var a = Req(0, 0, 8, 1, 1, 2);
+        var b = Req(1, 1_000, 14, 1, 1, 2, 3);
+        var c = Req(2, 2_000, 8, 1, 1, 2);
+
+        scheduler.Run([a, b, c]);
+
+        Assert.Equal((0, 2 * Bs, Bs), (a.FoundAtFirstStart, b.FoundAtFirstStart, c.FoundAtFirstStart));
+        // With nothing pre-empted, every GPU hit is a first start's.
+        Assert.Equal(cache.Stats.HitBlocks * Bs, (long)(a.FoundAtFirstStart + b.FoundAtFirstStart + c.FoundAtFirstStart)!.Value);
+    }
+
+    [Theory]
+    [InlineData(PreemptionMode.Recompute, 0)]
+    [InlineData(PreemptionMode.Swap, 1000)]
+    public void Under_pressure_the_gpus_hits_count_returns_and_first_starts_do_not(PreemptionMode mode, int swapBlocks)
+    {
+        // Many requests on three shared prefixes in a GPU too small for them: pre-emptions bring requests back. A
+        // request returning by recompute or by swap-in finds its own blocks still cached, and the GPU counts them.
+        var cache = Gpu(12);
+        var (scheduler, steps) = Make(cache, budget: 16, chunked: true, preemption: mode, swapBlocks: swapBlocks);
+        var requests = Enumerable.Range(0, 30)
+            .Select(i => Req(i, i * 2, 12, 10, (ulong)(i % 3 + 1), (ulong)(i % 3 + 10), (ulong)(100 + i))).ToList();
+
+        RunWithin(scheduler, requests);
+
+        long found = requests.Sum(r => (long)r.FoundAtFirstStart!.Value);
+        Assert.True(steps.Sum(s => s.Preempted) > 0, "no pre-emption: the test checks nothing");
+        Assert.True(found > 0, "nothing shared was found");
+        if (mode == PreemptionMode.Swap)
+            // Room for every swap, so none fall back to recompute: the extra hits come from swap-ins.
+            Assert.Equal(steps.Sum(s => s.Preempted), requests.Sum(r => r.SwapOuts));
+        Assert.True(found < cache.Stats.HitBlocks * Bs, $"found {found}, hits {cache.Stats.HitBlocks}: returns should add hits");
     }
 
     [Fact]
@@ -326,6 +369,8 @@ public class SchedulerTests
         Assert.Equal(steps[8].EndMs, a.FinishMs);
         Assert.Equal(steps[12].EndMs, b.FinishMs);
         Assert.Equal((3L, 1L), (cache.Stats.Admitted, cache.Stats.HitBlocks));
+        // That one hit is b finding its own block on return. Neither found anything when it first started.
+        Assert.Equal((0, 0), (a.FoundAtFirstStart, b.FoundAtFirstStart));
         // b wrote 5 tokens, stalled from step 5 to step 8, then wrote 4 more. It had computed 8 tokens when
         // pre-empted; on return it reused 4 (key 2) and computed 5, of which 4 it had before.
         Assert.Equal([.. new[] { 0, 1, 2, 3, 4, 9, 10, 11, 12 }.Select(i => steps[i].EndMs)], b.TokenTimesMs);

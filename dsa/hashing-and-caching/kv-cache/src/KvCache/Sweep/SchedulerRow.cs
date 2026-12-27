@@ -5,9 +5,9 @@ namespace KvCache.Sweep;
 /// simulated GPU replaying the trace at <see cref="Speed"/> times its recorded speed, never the system the trace was
 /// recorded on. Latencies are over finished requests, as vLLM's benchmark counts them; percentiles are the 99th.
 /// Cache counts are in blocks. <see cref="HitBlocks"/> were found on the GPU at any admission, a request's first or
-/// its return after a recompute pre-emption, when it can find its own earlier blocks: so they mix sharing between
-/// requests with a request getting back what it lost, and aren't a measure of sharing to compare across ways of
-/// meeting pressure. With a CPU tier they are GPU hits only; <see cref="LoadedFromCpu"/> and
+/// its return after a pre-emption (by recompute or by swap-in), when it can find its own earlier blocks: so they mix
+/// sharing between requests with a request getting back what it lost, and aren't a measure of sharing to compare
+/// across ways of meeting pressure. With a CPU tier they are GPU hits only; <see cref="LoadedFromCpu"/> and
 /// <see cref="LoadedFromDisk"/> were moved up from below, <see cref="MovedToCpu"/> went down, and
 /// <see cref="CopiesDropped"/> were lower-tier copies thrown away because the key was computed again.
 /// <see cref="PeakHeld"/> is the most GPU blocks held at once: below <see cref="GpuBlocks"/>, the GPU's size didn't bind.

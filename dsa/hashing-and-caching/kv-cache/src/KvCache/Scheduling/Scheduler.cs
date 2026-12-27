@@ -298,6 +298,7 @@ public sealed class Scheduler
             if (_cache.TryStart(r.Id, keys, blocks - found.OnGpu) is null)
                 break;
 
+            r.NoteStart(ready);
             _waiting.RemoveAt(0);
             _running.Add(r);
             _held[r.Id] = blocks;
