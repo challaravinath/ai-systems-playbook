@@ -4,6 +4,10 @@ namespace KvCache.Sweep;
 /// One run of the Part B sweep, as numbers. Times are in milliseconds of the simulated clock and describe one
 /// simulated GPU replaying the trace at <see cref="Speed"/> times its recorded speed, never the system the trace was
 /// recorded on. Latencies are over finished requests, as vLLM's benchmark counts them; percentiles are the 99th.
+/// <see cref="TtftGrowth"/> is <see cref="Scheduling.BaseSpeed.TtftGrowth"/> against the reference case's queue-free
+/// waits (recompute, LRU, the whole GPU): in the worst quarter of the trace, how many times its wait there the median
+/// request waited. For other cases that counts every slowdown against the reference, not queueing alone: a smaller
+/// GPU or another policy computes more of each prompt even with no queue.
 /// <see cref="FoundAtFirstStart"/> is the prompt tokens requests found cached when they first started, summed: the
 /// run's measure of sharing between requests, the same however pressure is met.
 /// Cache counts are in blocks. <see cref="HitBlocks"/> were found on the GPU at any admission, a request's first or
@@ -35,7 +39,7 @@ public sealed record SchedulerRow(
     double ItlP99Ms,
     double E2eMeanMs,
     double E2eP99Ms,
-    double WaitGrowth,
+    double TtftGrowth,
     int Preemptions,
     int SwappedOut,
     int SwappedIn,

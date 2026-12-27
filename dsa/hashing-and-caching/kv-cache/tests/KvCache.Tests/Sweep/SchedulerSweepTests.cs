@@ -16,17 +16,19 @@ public class SchedulerSweepTests
     private static readonly Dictionary<string, IReadOnlyList<TraceRequest>> Traces = new() { ["small"] = Small };
 
     [Fact]
-    public void The_base_speed_is_the_reference_cases_found_by_the_rule()
+    public void The_base_speed_is_the_reference_cases_found_by_the_rule_against_its_slowest_replay()
     {
-        double found = SchedulerSweep.BaseSpeedFor(Small, "small", Speeds.Normal);
+        var found = SchedulerSweep.BaseFor(Small, "small", Speeds.Normal);
 
         var reference = SchedulerGrid.Reference("small", Speeds.Normal);
-        double expected = BaseSpeed.Find(
-            s => BaseSpeed.KeepsUp(SchedulerReplay.Run(SchedulerGrid.Cache(reference), SchedulerGrid.Cost(Speeds.Normal),
-                SchedulerGrid.Options(Pressure.Recompute), Small, s).Requests),
-            SchedulerSweep.SlowestSpeed, SchedulerSweep.FastestSpeed);
-        Assert.Equal(expected, found);
-        Assert.InRange(found, SchedulerSweep.SlowestSpeed, 1);
+        IReadOnlyList<SimRequest> At(double s) => SchedulerReplay.Run(SchedulerGrid.Cache(reference), SchedulerGrid.Cost(Speeds.Normal),
+            SchedulerGrid.Options(Pressure.Recompute), Small, s).Requests;
+        var queueFree = BaseSpeed.QueueFree(At(SchedulerSweep.SlowestSpeed));
+        double expected = BaseSpeed.Find(s => BaseSpeed.KeepsUp(At(s), queueFree), SchedulerSweep.SlowestSpeed, SchedulerSweep.FastestSpeed);
+        Assert.Equal(expected, found.Speed);
+        Assert.Equal(queueFree, found.QueueFree);
+        Assert.Equal(40, found.QueueFree.Count);
+        Assert.InRange(found.Speed, SchedulerSweep.SlowestSpeed, 1);
     }
 
     [Fact]
@@ -34,8 +36,10 @@ public class SchedulerSweepTests
     {
         var c = new SchedulerCase("small", 2, Pressure.Recompute, "ARC", Speeds.ComputeHalf, 0.5);
         double baseSpeed = 0.05;
+        // Queue-free waits made up so the ratio is easy to check: 100 ms for every request.
+        var free = Enumerable.Range(0, 40).ToDictionary(i => (long)i, _ => 100.0);
 
-        var row = SchedulerSweep.RunCase(c, Small, baseSpeed);
+        var row = SchedulerSweep.RunCase(c, Small, new BaseLoad(baseSpeed, free));
 
         var cache = SchedulerGrid.Cache(c);
         var run = SchedulerReplay.Run(cache, SchedulerGrid.Cost(c.Speeds), SchedulerGrid.Options(c.Pressure), Small, baseSpeed * 2);
@@ -46,7 +50,8 @@ public class SchedulerSweepTests
         Assert.Equal((m.TtftMs.Mean, m.TtftMs.Median, m.TtftMs.Percentiles[0].Value), (row.TtftMeanMs, row.TtftMedianMs, row.TtftP99Ms));
         Assert.Equal((m.TpotMs.Mean, m.TpotMs.Percentiles[0].Value, m.ItlMs.Percentiles[0].Value), (row.TpotMeanMs, row.TpotP99Ms, row.ItlP99Ms));
         Assert.Equal((m.E2eMs.Mean, m.E2eMs.Percentiles[0].Value), (row.E2eMeanMs, row.E2eP99Ms));
-        Assert.Equal(BaseSpeed.WaitGrowth(run.Requests), row.WaitGrowth);
+        Assert.Equal(BaseSpeed.TtftGrowth(run.Requests, free), row.TtftGrowth);
+        Assert.True(row.TtftGrowth > 0);
         Assert.Equal((m.Preemptions, m.SwappedOut, m.SwappedIn, m.BlocksCopied, m.RecomputedTokens),
             (row.Preemptions, row.SwappedOut, row.SwappedIn, row.BlocksCopied, row.RecomputedTokens));
         Assert.Equal((cache.Stats.HitBlocks, cache.Stats.MissBlocks, cache.Stats.Evictions), (row.HitBlocks, row.MissBlocks, row.Evictions));
@@ -69,7 +74,8 @@ public class SchedulerSweepTests
                 10 + 4, 300 * 512 + 10, 4))];
         var c = new SchedulerCase("heavy", 4, Pressure.CpuTier, "LRU", Speeds.Normal, 0.5);
 
-        var row = SchedulerSweep.RunCase(c, heavy, 0.25);
+        var free = Enumerable.Range(0, 8).ToDictionary(i => (long)i, _ => 1.0);
+        var row = SchedulerSweep.RunCase(c, heavy, new BaseLoad(0.25, free));
 
         var cache = (TieredCache)SchedulerGrid.Cache(c);
         SchedulerReplay.Run(cache, SchedulerGrid.Cost(c.Speeds), SchedulerGrid.Options(c.Pressure), heavy, 1);
@@ -95,12 +101,17 @@ public class SchedulerSweepTests
 
         Assert.Equal(cases, rows.Select(r => r.Case));
         Assert.Equal(rows, seen);
-        double normal = SchedulerSweep.BaseSpeedFor(Small, "small", Speeds.Normal);
+        double normal = SchedulerSweep.BaseFor(Small, "small", Speeds.Normal).Speed;
         Assert.Equal((normal, normal), (rows[0].BaseSpeed, rows[1].BaseSpeed));
         Assert.Equal(normal * 4, rows[1].Speed, 12);
-        double slowCompute = SchedulerSweep.BaseSpeedFor(Small, "small", Speeds.ComputeHalf);
-        Assert.NotEqual(normal, slowCompute);
-        Assert.Equal(slowCompute, rows[2].BaseSpeed);
+        var slowCompute = SchedulerSweep.BaseFor(Small, "small", Speeds.ComputeHalf);
+        Assert.NotEqual(normal, slowCompute.Speed);
+        Assert.Equal(slowCompute.Speed, rows[2].BaseSpeed);
+        // Each case's growth is against its own speeds' queue-free waits, which differ with the compute speed.
+        var normalFree = SchedulerSweep.BaseFor(Small, "small", Speeds.Normal).QueueFree;
+        Assert.NotEqual(normalFree[0], slowCompute.QueueFree[0]);
+        Assert.Equal(SchedulerSweep.RunCase(cases[2], Small, slowCompute).TtftGrowth, rows[2].TtftGrowth);
+        Assert.Equal(SchedulerSweep.RunCase(cases[0], Small, new BaseLoad(normal, normalFree)).TtftGrowth, rows[0].TtftGrowth);
     }
 
     [Fact]
@@ -159,8 +170,10 @@ public class SchedulerSweepTests
         Assert.Throws<ArgumentException>(() => SchedulerSweep.Run(Traces, [c]));
         Assert.Throws<ArgumentNullException>(() => SchedulerSweep.Run(null!, [c]));
         Assert.Throws<ArgumentNullException>(() => SchedulerSweep.Run(Traces, null!));
-        Assert.Throws<ArgumentNullException>(() => SchedulerSweep.RunCase(null!, Small, 1));
-        Assert.Throws<ArgumentNullException>(() => SchedulerSweep.RunCase(c, null!, 1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => SchedulerSweep.RunCase(c, Small, 0));
+        var free = new Dictionary<long, double> { [0] = 1 };
+        Assert.Throws<ArgumentNullException>(() => SchedulerSweep.RunCase(null!, Small, new BaseLoad(1, free)));
+        Assert.Throws<ArgumentNullException>(() => SchedulerSweep.RunCase(c, null!, new BaseLoad(1, free)));
+        Assert.Throws<ArgumentNullException>(() => SchedulerSweep.RunCase(c, Small, null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SchedulerSweep.RunCase(c, Small, new BaseLoad(0, free)));
     }
 }
