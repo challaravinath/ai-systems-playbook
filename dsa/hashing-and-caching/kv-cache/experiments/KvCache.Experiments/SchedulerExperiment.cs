@@ -6,7 +6,8 @@ using KvCache.Traces;
 /// <summary>
 /// Part B's sweep on the Mooncake traces: every case of <see cref="SchedulerGrid"/>, up to 4 runs side by side.
 ///
-///   dotnet run -c Release --project experiments/KvCache.Experiments -- --scheduler [--swap-space] &lt;data folder&gt; [--out dir] [--quick]
+///   dotnet run -c Release --project experiments/KvCache.Experiments --
+///     --scheduler [--swap-space] &lt;data folder&gt; [--out dir] [--quick]
 ///
 /// The results are written once, when every run is done, so a file never mixes two builds. --quick runs the published
 /// speeds on the whole GPU only (54 runs), for a short check. --swap-space runs <see cref="SchedulerGrid.SwapCases"/>
@@ -38,7 +39,7 @@ internal static class SchedulerExperiment
         // Each trace and speeds has its own base speed, so each such group is a sweep of its own. Groups share only the
         // traces, which nothing writes to, and every time is simulated, so running them side by side changes no number.
         var groups = cases.GroupBy(c => (c.Trace, c.Speeds)).Select(g => g.ToList()).ToList();
-        int parallel = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        int parallel = Math.Min(groups.Count, Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
         Console.Error.WriteLine($"{cases.Count} runs, up to {parallel} side by side.");
         var clock = Stopwatch.StartNew();
         var gate = new object();
