@@ -17,6 +17,7 @@ public static class SchedulerReport
         ("speeds", r => r.Case.Speeds),
         ("gpu_share", r => r.Case.GpuShare),
         ("gpu_blocks", r => r.GpuBlocks),
+        ("swap_blocks", r => SchedulerGrid.Options(r.Case.Pressure, r.Case.SwapGiB).SwapBlocks),
         ("base_speed", r => r.BaseSpeed),
         ("speed", r => r.Speed),
         ("requests", r => r.Requests),
