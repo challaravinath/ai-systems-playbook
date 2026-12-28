@@ -111,6 +111,24 @@ public class SchedulerGridTests
     }
 
     [Fact]
+    public void The_cpu_tier_holds_four_times_the_gpu_and_forgets_the_rest()
+    {
+        var cache = (TieredCache)SchedulerGrid.Cache(new SchedulerCase("t", 1, Pressure.CpuTier, "LRU", Speeds.Normal, 0.5));
+
+        // Six requests that each fill the 476-block GPU: the last is on the GPU, four fit in CPU memory, and the
+        // first is gone.
+        for (int i = 0; i < 6; i++)
+        {
+            ulong[] keys = [.. Enumerable.Range(0, 476).Select(k => (ulong)(i * 1_000 + k + 1))];
+            Assert.NotNull(cache.TryAdmit(i, keys, privateTokens: 0));
+            cache.Release(i);
+        }
+
+        Assert.Equal((4 * 476, 0), (cache.CpuBlocks, cache.DiskBlocks));
+        Assert.Equal((476L, 0L), (cache.Tiers.DroppedFromCpu, cache.Tiers.MovedToDisk));
+    }
+
+    [Fact]
     public void Bad_input_is_refused()
     {
         Assert.Throws<ArgumentNullException>(() => SchedulerGrid.Cases(null!));

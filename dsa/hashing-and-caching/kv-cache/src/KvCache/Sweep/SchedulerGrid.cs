@@ -12,7 +12,7 @@ public enum Pressure
     Recompute,
     /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with V0's default swap space.</summary>
     Swap,
-    /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from.</summary>
+    /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.</summary>
     CpuTier,
 }
 
@@ -130,7 +130,8 @@ public static class SchedulerGrid
 
     /// <summary>
     /// A fresh cache for the case. With a CPU tier it holds <see cref="SweepGrid.CpuMultiple"/> times the GPU, as in
-    /// Part A's sweep.
+    /// Part A's sweep, but with no disk below it: the cost model has one copy speed, the CPU to GPU link's, and
+    /// charging disk loads at it would flatter the tier. A block pushed out of CPU memory is computed again.
     /// </summary>
     public static IGrowableBlockManager Cache(SchedulerCase c)
     {
@@ -143,7 +144,7 @@ public static class SchedulerGrid
             _ => throw new ArgumentException($"Unknown policy {c.Policy}; the sweep runs LRU and ARC.", nameof(c)),
         };
         return c.Pressure == Pressure.CpuTier
-            ? new TieredCache(blocks, BlockSize, policy, blocks * SweepGrid.CpuMultiple)
+            ? new TieredCache(blocks, BlockSize, policy, blocks * SweepGrid.CpuMultiple, diskTier: false)
             : new PrefixCache(blocks, BlockSize, policy);
     }
 }
