@@ -271,6 +271,22 @@ public class ArcPolicyTests
     }
 
     [Fact]
+    public void By_release_order_a_start_in_T2_can_still_go_before_its_end_in_T1()
+    {
+        // The order holds within a list, not across them. 3 was used twice (T2), the 31 after it once (T1).
+        var cache = new PrefixCache(capacity: 3, blockSize: 4, new ArcPolicy(3, byRelease: true));
+        ulong[][] prompts = [[1, 11, 111], [3], [3, 31, 311], [1, 11]];
+        for (int i = 0; i < prompts.Length; i++)
+        {
+            Assert.NotNull(cache.TryAdmit(i, prompts[i], privateTokens: 0));
+            cache.Release(i);
+        }
+
+        Assert.False(cache.Contains(3));
+        Assert.True(cache.Contains(31));
+    }
+
+    [Fact]
     public void By_release_order_a_key_stays_in_its_list()
     {
         var arc = new ArcPolicy(capacity: 4, byRelease: true);

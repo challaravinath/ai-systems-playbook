@@ -33,9 +33,10 @@ namespace KvCache.Eviction;
 /// The paper's pages stand alone, but a KV block is found only if every block before it in its prompt is cached.
 /// The figure orders each list by access, and a request's first block is accessed first, so it is the first to be
 /// evicted, and the blocks after it, still cached, can't be found. With <c>byRelease</c>, a change of this project,
-/// each list is ordered by when a block was last released instead. A request releases its last block first, as vLLM
-/// does, so it loses its end first and its start can still be found. Which list a key is in, the ghosts' rules and p
-/// stay as in the figure.
+/// a block released moves to the recent end of its list. A request releases its last block first, as vLLM does, so
+/// within a list it loses its end first. Which list a key is in, the ghosts' rules and p stay as in the figure.
+/// Two limits: a request's blocks can be in both lists, and REPLACE may take a start in T2 before an end in T1; and a
+/// cached key met behind a request's first miss still moves by that access, start first.
 /// </para>
 /// </summary>
 public sealed class ArcPolicy : IEvictionPolicy
