@@ -63,6 +63,24 @@ public class SchedulerSweepTests
     }
 
     [Fact]
+    public void A_swap_run_gets_its_own_swap_space()
+    {
+        // Seven 67-block prompts fill 469 of the GPU's 476 blocks, then each writes 1,100 tokens, so some must be
+        // pre-empted. A victim holds at least 67 blocks: too many for 4 GiB (64), few enough for 16 GiB (256).
+        IReadOnlyList<TraceRequest> trace = [.. Enumerable.Range(0, 12).Select(i =>
+            new TraceRequest(0, [.. Enumerable.Range(0, 67).Select(k => (ulong)((i + 1) * 1_000 + k))], 1_100, 67 * 512, 1_100))];
+        var c = new SchedulerCase("t", 1, Pressure.Swap, "LRU", Speeds.Normal, 0.5);
+        var load = new BaseLoad(1, Enumerable.Range(0, 12).ToDictionary(i => (long)i, _ => 100.0));
+
+        var small = SchedulerSweep.RunCase(c, trace, load);
+        var large = SchedulerSweep.RunCase(c with { SwapGiB = 16 }, trace, load);
+
+        Assert.True(small.Preemptions > 0, "nothing was pre-empted");
+        Assert.Equal(0, small.SwappedOut);
+        Assert.True(large.SwappedOut > 0, "nothing was swapped");
+    }
+
+    [Fact]
     public void A_cpu_tier_row_under_pressure_carries_the_tiers_traffic()
     {
         // Two 200-block prefixes, A and B, taken in turns, each request with 100 blocks of its own. Both prefixes and

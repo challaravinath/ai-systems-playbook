@@ -23,6 +23,35 @@ public class SchedulerGridTests
     }
 
     [Fact]
+    public void The_swap_check_runs_recompute_and_three_swap_sizes()
+    {
+        var cases = SchedulerGrid.SwapCases(["conversation", "toolagent"]);
+
+        // 2 traces x 3 loads x 3 GPU sizes x (recompute, and swap with 4, 16 and 64 GiB).
+        Assert.Equal(72, cases.Count);
+        Assert.Equal(cases.Count, cases.Distinct().Count());
+        Assert.All(cases, c => Assert.Equal(("LRU", Speeds.Normal), (c.Policy, c.Speeds)));
+        Assert.Equal([0.5, 1.0, 2.0], cases.Select(c => c.Load).Distinct().Order());
+        Assert.Equal([0.5, 0.75, 1.0], cases.Select(c => c.GpuShare).Distinct().Order());
+        Assert.Equal([(Pressure.Recompute, 4.0), (Pressure.Swap, 4.0), (Pressure.Swap, 16.0), (Pressure.Swap, 64.0)],
+            cases.Select(c => (c.Pressure, c.SwapGiB)).Distinct());
+        // Recompute and 4 GiB are the sweep's own cases, so their rows must match the sweep's.
+        Assert.Equal(36, cases.Intersect(SchedulerGrid.Cases(["conversation", "toolagent"])).Count());
+    }
+
+    [Theory]
+    [InlineData(4, 64)]
+    [InlineData(16, 256)]
+    [InlineData(64, 1024)]
+    [InlineData(0, 0)]
+    public void Swap_space_is_given_in_gib_and_only_swap_runs_have_it(double gib, int blocks)
+    {
+        Assert.Equal(blocks, SchedulerGrid.Options(Pressure.Swap, gib).SwapBlocks);
+        Assert.Equal(0, SchedulerGrid.Options(Pressure.Recompute, gib).SwapBlocks);
+        Assert.Equal(0, SchedulerGrid.Options(Pressure.CpuTier, gib).SwapBlocks);
+    }
+
+    [Fact]
     public void The_reference_case_is_the_one_the_base_speed_is_found_with()
     {
         var reference = SchedulerGrid.Reference("conversation", Speeds.HostLinkHalf);
@@ -151,6 +180,10 @@ public class SchedulerGridTests
         Assert.Throws<ArgumentNullException>(() => SchedulerGrid.Cases(null!));
         Assert.Throws<ArgumentException>(() => SchedulerGrid.Cases([]));
         Assert.Throws<ArgumentException>(() => SchedulerGrid.Cases(["a", "a"]));
+        Assert.Throws<ArgumentNullException>(() => SchedulerGrid.SwapCases(null!));
+        Assert.Throws<ArgumentException>(() => SchedulerGrid.SwapCases([]));
+        Assert.Throws<ArgumentException>(() => SchedulerGrid.SwapCases(["a", "a"]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SchedulerGrid.Options(Pressure.Swap, -1));
         Assert.Throws<ArgumentException>(() => SchedulerGrid.Cache(new SchedulerCase("t", 1, Pressure.Recompute, "Belady", Speeds.Normal, 1)));
         Assert.Throws<ArgumentOutOfRangeException>(() => SchedulerGrid.GpuBlocks(0));
         Assert.Throws<ArgumentOutOfRangeException>(() => SchedulerGrid.GpuBlocks(1.5));
