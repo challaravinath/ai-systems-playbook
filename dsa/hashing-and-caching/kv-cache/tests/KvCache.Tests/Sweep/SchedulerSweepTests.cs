@@ -55,7 +55,7 @@ public class SchedulerSweepTests
         Assert.Equal((m.Preemptions, m.SwappedOut, m.SwappedIn, m.BlocksCopied, m.RecomputedTokens),
             (row.Preemptions, row.SwappedOut, row.SwappedIn, row.BlocksCopied, row.RecomputedTokens));
         Assert.Equal((cache.Stats.HitBlocks, cache.Stats.MissBlocks, cache.Stats.Evictions), (row.HitBlocks, row.MissBlocks, row.Evictions));
-        Assert.Equal((0L, 0L), (row.LoadedFromCpu, row.LoadedFromDisk));
+        Assert.Equal((0L, 0L), (row.LoadedFromCpu, row.DroppedFromCpu));
         Assert.True(row.HitBlocks > 0, "the shared first block should be found");
         Assert.Equal(run.Requests.Sum(r => (long)r.FoundAtFirstStart!.Value), row.FoundAtFirstStart);
         // Every request but the first finds the shared block when it starts.
@@ -65,25 +65,29 @@ public class SchedulerSweepTests
     [Fact]
     public void A_cpu_tier_row_under_pressure_carries_the_tiers_traffic()
     {
-        // Two 200-block prefixes, A and B, taken in turns, each request with 100 blocks of its own: one request
-        // nearly fills the 476-block GPU, so each prefix is pushed down to CPU memory and loaded back next time.
-        IReadOnlyList<TraceRequest> heavy = [.. Enumerable.Range(0, 8).Select(i =>
+        // Two 200-block prefixes, A and B, taken in turns, each request with 100 blocks of its own. Both prefixes and
+        // one request's own blocks don't fit in the 476-block GPU, so the end of each prefix is pushed down to CPU
+        // memory and loaded back next time. The blocks of their own are never used again, and over 24 requests they
+        // overfill the 1,904-block CPU tier.
+        IReadOnlyList<TraceRequest> heavy = [.. Enumerable.Range(0, 24).Select(i =>
             new TraceRequest(i * 1000L,
                 [.. Enumerable.Range(0, 200).Select(k => (ulong)((i % 2 + 1) * 1_000_000 + k)),
                  .. Enumerable.Range(0, 100).Select(k => (ulong)((i + 10) * 1_000_000 + k))],
                 10 + 4, 300 * 512 + 10, 4))];
         var c = new SchedulerCase("heavy", 4, Pressure.CpuTier, "LRU", Speeds.Normal, 0.5);
 
-        var free = Enumerable.Range(0, 8).ToDictionary(i => (long)i, _ => 1.0);
+        var free = Enumerable.Range(0, 24).ToDictionary(i => (long)i, _ => 1.0);
         var row = SchedulerSweep.RunCase(c, heavy, new BaseLoad(0.25, free));
 
         var cache = (TieredCache)SchedulerGrid.Cache(c);
         SchedulerReplay.Run(cache, SchedulerGrid.Cost(c.Speeds), SchedulerGrid.Options(c.Pressure), heavy, 1);
-        Assert.True(row.LoadedFromCpu > 0 && row.MovedToCpu > 0, $"loaded {row.LoadedFromCpu}, moved {row.MovedToCpu}");
-        Assert.Equal((cache.Tiers.LoadedFromCpu, cache.Tiers.LoadedFromDisk, cache.Tiers.MovedToCpu, cache.Tiers.CopiesDropped),
-            (row.LoadedFromCpu, row.LoadedFromDisk, row.MovedToCpu, row.CopiesDropped));
+        Assert.True(row.LoadedFromCpu > 0 && row.MovedToCpu > 0 && row.DroppedFromCpu > 0,
+            $"loaded {row.LoadedFromCpu}, moved {row.MovedToCpu}, dropped {row.DroppedFromCpu}");
+        Assert.Equal((cache.Tiers.LoadedFromCpu, cache.Tiers.MovedToCpu, cache.Tiers.DroppedFromCpu, cache.Tiers.CopiesDropped),
+            (row.LoadedFromCpu, row.MovedToCpu, row.DroppedFromCpu, row.CopiesDropped));
         Assert.Equal((cache.Stats.HitBlocks, cache.Stats.PeakHeld), (row.HitBlocks, row.PeakHeld));
-        Assert.Equal(8, row.Completed);
+        Assert.Equal(24, row.Completed);
+        Assert.Empty(SchedulerChecks.Problems(row));
     }
 
     [Fact]
@@ -122,7 +126,7 @@ public class SchedulerSweepTests
         var metrics = new RunMetrics(1, 2, 3, 4, 5, L(10), L(20), L(30), L(40), 6, 7, 8, 9, 11, 12, 13);
         var run = new SchedulerRun([], [], metrics, 14, 15);
         var stats = new CacheStats { HitBlocks = 16, MissBlocks = 17, Evictions = 18, PeakHeld = 23 };
-        var tiers = new TierStats { LoadedFromCpu = 19, LoadedFromDisk = 21, MovedToCpu = 24, CopiesDropped = 25 };
+        var tiers = new TierStats { LoadedFromCpu = 19, MovedToCpu = 21, DroppedFromCpu = 24, CopiesDropped = 25 };
         var c = new SchedulerCase("t", 2, Pressure.CpuTier, "LRU", Speeds.Normal, 1);
 
         var row = SchedulerSweep.Row(c, 22, 0.5, 1.0, run, 2.5, stats, tiers);

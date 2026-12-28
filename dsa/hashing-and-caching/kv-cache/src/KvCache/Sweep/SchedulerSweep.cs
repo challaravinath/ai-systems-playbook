@@ -91,8 +91,8 @@ public static class SchedulerSweep
             stats.Evictions,
             stats.PeakHeld,
             tiers.LoadedFromCpu,
-            tiers.LoadedFromDisk,
             tiers.MovedToCpu,
+            tiers.DroppedFromCpu,
             tiers.CopiesDropped);
     }
 

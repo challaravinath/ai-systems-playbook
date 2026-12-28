@@ -14,7 +14,7 @@ public class SchedulerChecksTests
         TtftMeanMs: 1, TtftMedianMs: 1, TtftP99Ms: 1, TpotMeanMs: 1, TpotP99Ms: 1, ItlP99Ms: 1, E2eMeanMs: 1, E2eP99Ms: 1,
         TtftGrowth: 3, Preemptions: 5, SwappedOut: 0, SwappedIn: 0, BlocksCopied: 0, RecomputedTokens: 10,
         FoundAtFirstStart: 40 * 512, HitBlocks: 50, MissBlocks: 70, Evictions: 9, PeakHeld: 952,
-        LoadedFromCpu: 0, LoadedFromDisk: 0, MovedToCpu: 0, CopiesDropped: 0);
+        LoadedFromCpu: 0, MovedToCpu: 0, DroppedFromCpu: 0, CopiesDropped: 0);
 
     [Fact]
     public void A_healthy_row_has_no_problems()
@@ -23,7 +23,7 @@ public class SchedulerChecksTests
         Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.Swap) with { SwappedOut = 3, SwappedIn = 3, BlocksCopied = 12 }));
         // First starts can find blocks loaded from the CPU as well as GPU hits: 50 + 4.
         Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, FoundAtFirstStart = 54 * 512 }));
-        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromDisk = 4, FoundAtFirstStart = 54 * 512 }));
+        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, DroppedFromCpu = 16, CopiesDropped = 1, FoundAtFirstStart = 54 * 512 }));
     }
 
     public static TheoryData<string, SchedulerRow> Broken => new()
@@ -38,11 +38,13 @@ public class SchedulerChecksTests
         { "held", Healthy() with { PeakHeld = 953 } },
         { "recomputed", Healthy() with { Preemptions = 0, FoundAtFirstStart = 50 * 512 } },
         { "tier", Healthy() with { LoadedFromCpu = 1 } },
-        { "tier", Healthy() with { LoadedFromDisk = 1 } },
+        { "tier", Healthy() with { DroppedFromCpu = 1 } },
+        { "tier", Healthy() with { CopiesDropped = 1 } },
         { "tier", Healthy(Pressure.Swap) with { MovedToCpu = 1 } },
+        { "moved", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, DroppedFromCpu = 17 } },
         { "found", Healthy() with { FoundAtFirstStart = 51 * 512 } },
         { "found", Healthy() with { Preemptions = 0, RecomputedTokens = 0, FoundAtFirstStart = 49 * 512 } },
-        { "found", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, FoundAtFirstStart = 55 * 512 } },
+        { "found", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 4, FoundAtFirstStart = 55 * 512 } },
         { "keeps up", Healthy(load: 1) with { TtftGrowth = 2.5 } },
     };
 

@@ -38,11 +38,15 @@ public static class SchedulerChecks
         if (row.Preemptions == 0 && row.RecomputedTokens != 0)
             Add("recomputed", $"{row.RecomputedTokens} tokens recomputed with no pre-emption");
         if (row.Case.Pressure != Pressure.CpuTier
-            && (row.LoadedFromCpu != 0 || row.LoadedFromDisk != 0 || row.MovedToCpu != 0 || row.CopiesDropped != 0))
+            && (row.LoadedFromCpu != 0 || row.MovedToCpu != 0 || row.DroppedFromCpu != 0 || row.CopiesDropped != 0))
             Add("tier", "lower-tier traffic without a CPU tier");
-        // First starts find blocks on the GPU or below. Every block they found was a GPU hit or a load; returns after a
-        // pre-emption can add more of both, so with no pre-emption the two are equal.
-        long ceiling = (row.HitBlocks + row.LoadedFromCpu + row.LoadedFromDisk) * SchedulerGrid.BlockSize;
+        // A block reaches CPU memory only from the GPU, and each time it does it is loaded back or pushed out at most
+        // once. Dropped copies are left out: some never reached the CPU.
+        else if (row.LoadedFromCpu + row.DroppedFromCpu > row.MovedToCpu)
+            Add("moved", $"{row.LoadedFromCpu} loaded and {row.DroppedFromCpu} pushed out of the {row.MovedToCpu} moved to the CPU");
+        // First starts find blocks on the GPU or in CPU memory. Every block they found was a GPU hit or a load; returns
+        // after a pre-emption can add more of both, so with no pre-emption the two are equal.
+        long ceiling = (row.HitBlocks + row.LoadedFromCpu) * SchedulerGrid.BlockSize;
         if (row.FoundAtFirstStart > ceiling || (row.Preemptions == 0 && row.FoundAtFirstStart != ceiling))
             Add("found", $"{row.FoundAtFirstStart} tokens found at first starts against {ceiling} in hits and loads");
         // The base speed is where the reference case keeps up, so at load 1 it must.
