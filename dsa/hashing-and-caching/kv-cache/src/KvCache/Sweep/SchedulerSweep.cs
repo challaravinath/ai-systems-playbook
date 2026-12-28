@@ -137,7 +137,7 @@ public static class SchedulerSweep
     private static (IGrowableBlockManager Cache, SchedulerRun Run) Replay(SchedulerCase c, IReadOnlyList<TraceRequest> trace, double speed)
     {
         var cache = SchedulerGrid.Cache(c);
-        var run = SchedulerReplay.Run(cache, SchedulerGrid.Cost(c.Speeds), SchedulerGrid.Options(c.Pressure), trace, speed);
+        var run = SchedulerReplay.Run(cache, SchedulerGrid.Cost(c.Speeds), SchedulerGrid.Options(c.Pressure, c.SwapGiB), trace, speed);
         return (cache, run);
     }
 }

@@ -10,7 +10,7 @@ public enum Pressure
 {
     /// <summary>Pre-empt by recompute, vLLM V1's way, on the GPU alone.</summary>
     Recompute,
-    /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with V0's default swap space.</summary>
+    /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with the case's swap space.</summary>
     Swap,
     /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.</summary>
     CpuTier,
@@ -42,8 +42,10 @@ public enum Speeds
 /// <summary>
 /// One run of the Part B sweep. <see cref="Load"/> multiplies the trace's base speed (0.5, 1 or 2).
 /// <see cref="GpuShare"/> is the share of <see cref="SchedulerGrid.GpuBlocks"/>'s estimate the GPU gets.
+/// <see cref="SwapGiB"/> is the swap space; only swap runs use it.
 /// </summary>
-public sealed record SchedulerCase(string Trace, double Load, Pressure Pressure, string Policy, Speeds Speeds, double GpuShare);
+public sealed record SchedulerCase(
+    string Trace, double Load, Pressure Pressure, string Policy, Speeds Speeds, double GpuShare, double SwapGiB = SchedulerGrid.SwapSpaceGiB);
 
 /// <summary>
 /// The Part B sweep: Llama-3-8B on one simulated A100 80GB, replaying each trace slower than recorded (one GPU can't
@@ -55,10 +57,11 @@ public sealed record SchedulerCase(string Trace, double Load, Pressure Pressure,
 /// Scheduler settings are vLLM's defaults for an A100 serving requests through its API server: a budget of 2048
 /// tokens a step and at most 256 requests running (arg_utils.py; the A100 is kept off the larger H100 defaults,
 /// "Setting large `max_num_batched_tokens` for A100 reduces throughput"), with chunked prefill on, as vLLM sets it
-/// for models that support it. Swap space is V0's default, "swap_space: float = 4  # GiB" (v0.6.3). Swap runs
+/// for models that support it. In the sweep, swap space is V0's default, "swap_space: float = 4  # GiB" (v0.6.3). Swap runs
 /// mix versions: V0 had swap but, for this model, chunked prefill off and a budget of 8192; no vLLM release ran swap
 /// with today's defaults. With 64 blocks the swap space holds a few long requests, so under pressure most swap
 /// attempts fall back to recompute (this project's choice); report swaps next to pre-emptions.
+/// <see cref="SwapCases"/> is a smaller set of runs with more swap space.
 /// </para>
 /// </summary>
 public static class SchedulerGrid
@@ -82,16 +85,16 @@ public static class SchedulerGrid
     /// </summary>
     public static readonly IReadOnlyList<string> Policies = ["LRU", "ARC", "ARC-release"];
 
+    /// <summary>V0's default, then 4 and 16 times it, for <see cref="SwapCases"/>.</summary>
+    public static readonly IReadOnlyList<double> SwapSizesGiB = [SwapSpaceGiB, 16, 64];
+
     private static readonly ModelProfile Model = ModelProfile.Llama3_8B;
     private static readonly HardwareProfile Gpu = HardwareProfile.A100Sxm80GB;
 
     /// <summary>Every case for these traces.</summary>
     public static IReadOnlyList<SchedulerCase> Cases(IReadOnlyList<string> traces)
     {
-        ArgumentNullException.ThrowIfNull(traces);
-        if (traces.Count == 0 || traces.Distinct().Count() != traces.Count)
-            throw new ArgumentException("Give each trace once, and at least one.", nameof(traces));
-
+        CheckTraces(traces);
         return [.. from trace in traces
                    from speeds in Enum.GetValues<Speeds>()
                    from load in Loads
@@ -99,6 +102,28 @@ public static class SchedulerGrid
                    from policy in Policies
                    from share in GpuShares
                    select new SchedulerCase(trace, load, pressure, policy, speeds, share)];
+    }
+
+    /// <summary>
+    /// A smaller check beside the sweep: does swap's result depend on its space? LRU at the published speeds, every
+    /// load and GPU size, with recompute to compare against. Its recompute and 4 GiB cases are the sweep's own.
+    /// </summary>
+    public static IReadOnlyList<SchedulerCase> SwapCases(IReadOnlyList<string> traces)
+    {
+        CheckTraces(traces);
+        return [.. from trace in traces
+                   from load in Loads
+                   from share in GpuShares
+                   from c in SwapSizesGiB.Select(gib => new SchedulerCase(trace, load, Pressure.Swap, "LRU", Speeds.Normal, share, gib))
+                       .Prepend(new SchedulerCase(trace, load, Pressure.Recompute, "LRU", Speeds.Normal, share))
+                   select c];
+    }
+
+    private static void CheckTraces(IReadOnlyList<string> traces)
+    {
+        ArgumentNullException.ThrowIfNull(traces);
+        if (traces.Count == 0 || traces.Distinct().Count() != traces.Count)
+            throw new ArgumentException("Give each trace once, and at least one.", nameof(traces));
     }
 
     /// <summary>The case a trace's base speed is found with for these speeds: recompute, LRU, the whole GPU.</summary>
@@ -131,10 +156,12 @@ public static class SchedulerGrid
     }
 
     /// <summary>V0's default swap space in blocks.</summary>
-    public static int SwapBlocks => (int)(SwapSpaceGiB * (1L << 30) / Model.KvBytesPerBlock(BlockSize));
+    public static int SwapBlocks => BlocksIn(SwapSpaceGiB);
 
-    public static SchedulerOptions Options(Pressure pressure) => pressure == Pressure.Swap
-        ? new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Swap, SwapBlocks)
+    private static int BlocksIn(double gib) => (int)(gib * (1L << 30) / Model.KvBytesPerBlock(BlockSize));
+
+    public static SchedulerOptions Options(Pressure pressure, double swapGiB = SwapSpaceGiB) => pressure == Pressure.Swap
+        ? new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Swap, BlocksIn(swapGiB))
         : new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Recompute);
 
     /// <summary>
