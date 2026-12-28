@@ -12,13 +12,13 @@ public class SchedulerGridTests
     {
         var cases = SchedulerGrid.Cases(["conversation", "toolagent"]);
 
-        // 2 traces x 3 loads x 3 ways to meet pressure x 2 policies x 7 speeds x 3 GPU sizes.
-        Assert.Equal(756, cases.Count);
+        // 2 traces x 3 loads x 3 ways to meet pressure x 3 policies x 7 speeds x 3 GPU sizes.
+        Assert.Equal(1134, cases.Count);
         Assert.Equal(cases.Count, cases.Distinct().Count());
         Assert.Equal([0.5, 1.0, 2.0], cases.Select(c => c.Load).Distinct().Order());
         Assert.Equal(Enum.GetValues<Speeds>(), cases.Select(c => c.Speeds).Distinct().Order());
         Assert.Equal([0.5, 0.75, 1.0], cases.Select(c => c.GpuShare).Distinct().Order());
-        Assert.Equal(["ARC", "LRU"], cases.Select(c => c.Policy).Distinct().Order());
+        Assert.Equal(["LRU", "ARC", "ARC-release"], cases.Select(c => c.Policy).Distinct());
         Assert.Equal(Enum.GetValues<Pressure>(), cases.Select(c => c.Pressure).Distinct().Order());
     }
 
@@ -108,6 +108,23 @@ public class SchedulerGridTests
         Assert.Equal((714, 952, 476), (gpuOnly.Capacity, swap.Capacity, tiered.Capacity));
         Assert.All([gpuOnly, swap, tiered], c => Assert.Equal(512, c.BlockSize));
         Assert.NotSame(gpuOnly, SchedulerGrid.Cache(new SchedulerCase("t", 1, Pressure.Recompute, "ARC", Speeds.Normal, 0.75)));
+    }
+
+    [Theory]
+    [InlineData("LRU", 475)]
+    [InlineData("ARC", 0)]
+    [InlineData("ARC-release", 475)]
+    public void Each_policy_gives_up_its_own_end_of_a_prompt_first(string policy, int stillFound)
+    {
+        var cache = SchedulerGrid.Cache(new SchedulerCase("t", 1, Pressure.Recompute, policy, Speeds.Normal, 0.5));
+        ulong[] prompt = [.. Enumerable.Range(1, 476).Select(k => (ulong)k)];
+        Assert.NotNull(cache.TryAdmit(1, prompt, privateTokens: 0));
+        cache.Release(1);
+
+        // The prompt filled the GPU, so one new block evicts one of its blocks.
+        Assert.NotNull(cache.TryAdmit(2, [9_999], privateTokens: 0));
+
+        Assert.Equal(stillFound, cache.Lookup(prompt).OnGpu);
     }
 
     [Fact]
