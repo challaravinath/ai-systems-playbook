@@ -31,6 +31,7 @@ public class SchedulerReportTests
         string At(string name) => line[Array.IndexOf(header, name)];
 
         Assert.Equal(("714", "0.17389", "0.34778"), (At("gpu_blocks"), At("base_speed"), At("speed")));
+        Assert.Equal("64", At("swap_blocks"));
         Assert.Equal(("12031", "1", "2", "12030"), (At("requests"), At("skipped_for_blocks"), At("skipped_for_budget"), At("completed")));
         Assert.Equal(("15000000", "0.8", "270.25"), (At("duration_ms"), At("requests_per_s"), At("output_tokens_per_s")));
         Assert.Equal(("1234.5", "900.125", "8000"), (At("ttft_mean_ms"), At("ttft_median_ms"), At("ttft_p99_ms")));
@@ -41,6 +42,17 @@ public class SchedulerReportTests
             (At("found_at_first_start"), At("hit_blocks"), At("miss_blocks"), At("evictions"), At("peak_held")));
         Assert.Equal(["5", "6", "7", "8"],
             new[] { At("loaded_from_cpu"), At("moved_to_cpu"), At("dropped_from_cpu"), At("copies_dropped") });
+    }
+
+    [Theory]
+    [InlineData(Pressure.Swap, 16, "256")]
+    [InlineData(Pressure.Recompute, 4, "0")]
+    [InlineData(Pressure.CpuTier, 4, "0")]
+    public void Swap_blocks_are_the_runs_own_and_0_without_swap(Pressure pressure, double gib, string blocks)
+    {
+        var line = SchedulerReport.Line(Row(Case with { Pressure = pressure, SwapGiB = gib })).Split(',');
+
+        Assert.Equal(blocks, line[Array.IndexOf(SchedulerReport.Header.Split(','), "swap_blocks")]);
     }
 
     [Fact]

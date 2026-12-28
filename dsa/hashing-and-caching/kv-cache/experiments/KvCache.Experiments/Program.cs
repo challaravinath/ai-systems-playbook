@@ -13,22 +13,26 @@ using KvCache.Traces;
 // --out defaults to experiments/KvCache.Experiments/results, relative to the current folder: run it from the kv-cache
 // folder, or pass --out. Every number is a count, not a time, so the CSV is the same on any machine and any run.
 // Exit code: 0 when every check passes, 1 when any fails, 2 on bad arguments or missing trace files.
-// With --scheduler it runs Part B's scheduler sweep instead (see SchedulerExperiment.cs).
+// With --scheduler it runs Part B's scheduler sweep instead, and with --scheduler --swap-space its swap space check
+// (see SchedulerExperiment.cs).
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-const string usage = "Usage: KvCache.Experiments [--scheduler] <data folder> [--out dir] [--quick]";
+const string usage = "Usage: KvCache.Experiments [--scheduler [--swap-space]] <data folder> [--out dir] [--quick]";
 
 string? dataDir = null;
 string outDir = Path.Combine("experiments", "KvCache.Experiments", "results");
 bool quick = false;
 bool scheduler = false;
+bool swapSpace = false;
 for (int a = 0; a < args.Length; a++)
 {
     if (args[a] == "--quick")
         quick = true;
     else if (args[a] == "--scheduler")
         scheduler = true;
+    else if (args[a] == "--swap-space")
+        swapSpace = true;
     else if (args[a] == "--out" && a + 1 < args.Length && !args[a + 1].StartsWith("--", StringComparison.Ordinal))
         outDir = args[++a];
     else if (dataDir is null && !args[a].StartsWith("--", StringComparison.Ordinal))
@@ -39,13 +43,13 @@ for (int a = 0; a < args.Length; a++)
         return 2;
     }
 }
-if (dataDir is null)
+if (dataDir is null || (swapSpace && !scheduler))
 {
     Console.Error.WriteLine(usage);
     return 2;
 }
 if (scheduler)
-    return SchedulerExperiment.Run(dataDir, outDir, quick);
+    return SchedulerExperiment.Run(dataDir, outDir, quick, swapSpace);
 
 var traces = new (string Name, string File)[]
 {
