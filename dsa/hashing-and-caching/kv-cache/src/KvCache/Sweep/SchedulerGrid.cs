@@ -40,17 +40,17 @@ public enum Speeds
 }
 
 /// <summary>
-/// One run of the Part B sweep. <see cref="Load"/> multiplies the trace's base speed (1, 2 or 4).
+/// One run of the Part B sweep. <see cref="Load"/> multiplies the trace's base speed (0.5, 1 or 2).
 /// <see cref="GpuShare"/> is the share of <see cref="SchedulerGrid.GpuBlocks"/>'s estimate the GPU gets.
 /// </summary>
 public sealed record SchedulerCase(string Trace, double Load, Pressure Pressure, string Policy, Speeds Speeds, double GpuShare);
 
 /// <summary>
 /// The Part B sweep: Llama-3-8B on one simulated A100 80GB, replaying each trace slower than recorded (one GPU can't
-/// serve a cluster's trace at its own speed), at its base speed and 2 and 4 times faster. Every combination of how
+/// serve a cluster's trace at its own speed), at half its base speed, at it and at twice it. Every combination of how
 /// pressure is met, LRU or ARC, the cost model's speeds as published or with one of them halved or doubled
 /// (<see cref="Speeds"/>), and the GPU at all, three quarters and half of the blocks estimated to fit. The base speed
-/// is found per trace and speeds, with <see cref="Reference"/>, so each faces a load it is just able to carry.
+/// is found per trace and speeds, with <see cref="Reference"/>: at load 1 that case is just able to keep up.
 /// <para>
 /// Scheduler settings are vLLM's defaults for an A100 serving requests through its API server: a budget of 2048
 /// tokens a step and at most 256 requests running (arg_utils.py; the A100 is kept off the larger H100 defaults,
@@ -69,7 +69,11 @@ public static class SchedulerGrid
     public const bool ChunkedPrefill = true;
     public const double SwapSpaceGiB = 4;
 
-    public static readonly IReadOnlyList<double> Loads = [1, 2, 4];
+    /// <summary>
+    /// Below the base speed, at it, and past it. Not 4: in a trial on both traces at the published speeds and the whole
+    /// GPU, every cache and pre-emption count at 4 was the same as at 2, where requests already queue for most of the run.
+    /// </summary>
+    public static readonly IReadOnlyList<double> Loads = [0.5, 1, 2];
     public static readonly IReadOnlyList<double> GpuShares = [1, 0.75, 0.5];
     public static readonly IReadOnlyList<string> Policies = ["LRU", "ARC"];
 
