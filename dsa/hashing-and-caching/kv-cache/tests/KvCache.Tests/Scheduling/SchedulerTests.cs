@@ -18,10 +18,11 @@ public class SchedulerTests
 
     private static (Scheduler Scheduler, List<StepRecord> Steps) Make(
         IGrowableBlockManager cache, int budget = 100, int maxRunning = 16, bool chunked = false,
-        PreemptionMode preemption = PreemptionMode.None, int swapBlocks = 0)
+        PreemptionMode preemption = PreemptionMode.None, int swapBlocks = 0, bool chargeMovesDown = false)
     {
         var steps = new List<StepRecord>();
-        var scheduler = new Scheduler(cache, Cost, new SchedulerOptions(budget, maxRunning, chunked, preemption, swapBlocks)) { OnStep = steps.Add };
+        var options = new SchedulerOptions(budget, maxRunning, chunked, preemption, swapBlocks, chargeMovesDown);
+        var scheduler = new Scheduler(cache, Cost, options) { OnStep = steps.Add };
         return (scheduler, steps);
     }
 
@@ -213,6 +214,38 @@ public class SchedulerTests
         Assert.Equal((1, 8L, 2), (last.BatchedTokens, last.ContextTokens, last.BlocksCopied));
         Assert.Equal(3_000 + Ms(1, 8, copies: 2), again.FirstTokenMs!.Value, 9);
         Assert.Equal(2, cache.Tiers.LoadedFromCpu);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Blocks_evicted_to_the_cpu_tier_cost_copy_time_only_when_asked(bool charge)
+    {
+        // The requests of the test above. The third evicts 2 blocks down. The last loads 2 up and, needing 3 blocks of
+        // a full GPU, evicts 3 down.
+        var cache = new TieredCache(3, Bs, new LruPolicy(), cpuCapacity: 8);
+        var (scheduler, steps) = Make(cache, budget: 8, chargeMovesDown: charge);
+        var again = Req(3, 3_000, 9, 1, 1, 2);
+
+        scheduler.Run([Req(0, 0, 8, 1, 1, 2), Req(1, 1_000, 4, 1, 5), Req(2, 2_000, 8, 1, 6, 7), again]);
+
+        Assert.Equal((2L, 5L), (cache.Tiers.LoadedFromCpu, cache.Tiers.MovedToCpu));
+        Assert.Equal(charge ? [0, 0, 2, 5] : [0, 0, 0, 2], steps.Select(s => s.BlocksCopied));
+        Assert.Equal(3_000 + Ms(1, 8, copies: charge ? 5 : 2), again.FirstTokenMs!.Value, 9);
+    }
+
+    [Fact]
+    public void A_growing_requests_evictions_are_charged_in_the_step_that_makes_them()
+    {
+        // A GPU of 2 with key 1 kept. The second request's prompt takes the empty block, and its 5th token needs
+        // another, so key 1 moves down in its second step.
+        var cache = new TieredCache(2, Bs, new LruPolicy(), cpuCapacity: 8);
+        var (scheduler, steps) = Make(cache, chargeMovesDown: true);
+
+        scheduler.Run([Req(0, 0, 4, 1, 1), Req(1, 1_000, 4, 3, 2)]);
+
+        Assert.Equal([0, 0, 1, 0], steps.Select(s => s.BlocksCopied));
+        Assert.Equal(Ms(1, 4, copies: 1), steps[2].EndMs - steps[2].StartMs, 9);
     }
 
     [Fact]
@@ -540,16 +573,18 @@ public class SchedulerTests
 
     /// <summary>
     /// Recompute on a small GPU with a CPU tier: a returning request can load its blocks back, and an early release
-    /// must keep every block that was loaded. Every request finishes and the counts add up.
+    /// must keep every block that was loaded. Every request finishes and the counts add up, copies included.
     /// </summary>
     [Theory]
-    [InlineData(4, false)]
-    [InlineData(5, true)]
-    public void With_recompute_on_tiers_requests_are_preempted_load_blocks_back_and_all_finish(int seed, bool chunked)
+    [InlineData(4, false, false)]
+    [InlineData(5, true, false)]
+    [InlineData(4, false, true)]
+    [InlineData(5, true, true)]
+    public void With_recompute_on_tiers_requests_are_preempted_load_blocks_back_and_all_finish(int seed, bool chunked, bool charge)
     {
         var rng = new Random(seed);
         var cache = new TieredCache(7, Bs, new LruPolicy(), cpuCapacity: 40);
-        var (scheduler, steps) = Make(cache, budget: chunked ? 6 : 20, maxRunning: 3, chunked, PreemptionMode.Recompute);
+        var (scheduler, steps) = Make(cache, budget: chunked ? 6 : 20, maxRunning: 3, chunked, PreemptionMode.Recompute, chargeMovesDown: charge);
         long t = 0;
         var requests = Enumerable.Range(0, 300).Select(i =>
         {
@@ -569,7 +604,8 @@ public class SchedulerTests
         long loaded = cache.Tiers.LoadedFromCpu + cache.Tiers.LoadedFromDisk;
         Assert.Equal(requests.Sum(r => r.Preemptions), preempted);
         Assert.Equal(300 + preempted, cache.Stats.Admitted);
-        // Observed 7 and 14 pre-emptions, 110 and 120 blocks loaded.
+        Assert.Equal(loaded + (charge ? cache.Tiers.MovedToCpu : 0), steps.Sum(s => (long)s.BlocksCopied));
+        // Observed 7 and 14 pre-emptions, 110 and 120 blocks loaded, without the charge.
         Assert.True(preempted > 3 && loaded > 50, $"{preempted} pre-emptions, {loaded} loads");
     }
 
