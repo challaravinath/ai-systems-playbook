@@ -7,7 +7,8 @@ namespace KvCache.Tests.Tiers;
 
 public class TieredCacheTests
 {
-    private static TieredCache Lru(int gpu, int cpu) => new(gpu, blockSize: 4, new LruPolicy(), cpu);
+    private static TieredCache Lru(int gpu, int cpu, bool diskTier = true) =>
+        new(gpu, blockSize: 4, new LruPolicy(), cpu, diskTier);
 
     private static long _next;
 
@@ -154,6 +155,57 @@ public class TieredCacheTests
     }
 
     [Fact]
+    public void Without_a_disk_tier_a_key_pushed_out_of_the_cpu_is_forgotten()
+    {
+        var cache = Lru(gpu: 2, cpu: 1, diskTier: false);
+        foreach (ulong key in new ulong[] { 1, 2, 3, 4 })
+            Run(cache, key);
+
+        Assert.Equal(["", "C", "G", "G"], new ulong[] { 1, 2, 3, 4 }.Select(k => Where(cache, k)));
+        Assert.Equal(new TierStats { Recomputed = 4, MovedToCpu = 2, DroppedFromCpu = 1 }, cache.Tiers);
+
+        // 1 is computed again. Making room evicts 3 to the CPU, which pushes 2 out for good.
+        Assert.Equal(new PrefixLookup(0, 0), cache.Lookup([1]));
+        Run(cache, 1);
+        Assert.Equal(["G", "", "C", "G"], new ulong[] { 1, 2, 3, 4 }.Select(k => Where(cache, k)));
+
+        // 3 is still on the CPU, so it loads.
+        Run(cache, 3);
+        Assert.Equal(
+            new TierStats { LoadedFromCpu = 1, Recomputed = 5, MovedToCpu = 4, DroppedFromCpu = 2 },
+            cache.Tiers);
+        Assert.Equal((1, 0), (cache.CpuBlocks, cache.DiskBlocks));
+    }
+
+    [Fact]
+    public void Without_a_disk_tier_a_grow_that_evicts_also_forgets_what_the_cpu_pushes_out()
+    {
+        var cache = Lru(gpu: 2, cpu: 1, diskTier: false);
+        Run(cache, 1);
+        Run(cache, 2);
+        Assert.NotNull(cache.TryStart(100, [3, 4], firstBlocks: 1));
+        Assert.Equal("C", Where(cache, 1));
+
+        // The grow takes a block for 4 by evicting 2, and 2 pushes 1 out of the CPU.
+        Assert.True(cache.TryGrow(100, 1));
+
+        Assert.Equal(["", "C", "G", "G"], new ulong[] { 1, 2, 3, 4 }.Select(k => Where(cache, k)));
+        Assert.Equal(new TierStats { Recomputed = 4, MovedToCpu = 2, DroppedFromCpu = 1 }, cache.Tiers);
+    }
+
+    [Fact]
+    public void With_no_cpu_room_and_no_disk_tier_every_eviction_is_forgotten()
+    {
+        var cache = Lru(gpu: 1, cpu: 0, diskTier: false);
+        Run(cache, 1);
+        Run(cache, 2);
+        Run(cache, 1);
+
+        Assert.Equal(new TierStats { Recomputed = 3, DroppedFromCpu = 2 }, cache.Tiers);
+        Assert.Equal(["G", ""], new ulong[] { 1, 2 }.Select(k => Where(cache, k)));
+    }
+
+    [Fact]
     public void Belady_is_refused()
     {
         var belady = new BeladyPolicy([1UL]);
@@ -162,14 +214,18 @@ public class TieredCacheTests
     }
 
     [Theory]
-    [InlineData(1, 6, 0)]
-    [InlineData(2, 6, 6)]
-    [InlineData(3, 10, 24)]
-    [InlineData(4, 16, 40)]
-    public void Matches_the_reference_tiers(int seed, int gpu, int cpu)
+    [InlineData(1, 6, 0, true)]
+    [InlineData(2, 6, 6, true)]
+    [InlineData(3, 10, 24, true)]
+    [InlineData(4, 16, 40, true)]
+    [InlineData(1, 6, 0, false)]
+    [InlineData(2, 6, 6, false)]
+    [InlineData(3, 10, 24, false)]
+    [InlineData(4, 16, 40, false)]
+    public void Matches_the_reference_tiers(int seed, int gpu, int cpu, bool diskTier)
     {
-        var cache = Lru(gpu, cpu);
-        var reference = new ReferenceTiers(gpu, blockSize: 4, cpu);
+        var cache = Lru(gpu, cpu, diskTier);
+        var reference = new ReferenceTiers(gpu, blockSize: 4, cpu, diskTier);
         var seen = new HashSet<ulong>();
 
         foreach (var step in RandomSessions.Steps(seed, 4_000))
@@ -197,8 +253,8 @@ public class TieredCacheTests
                 (reference.LoadedFromCpu, reference.LoadedFromDisk, reference.Recomputed),
                 (t.LoadedFromCpu, t.LoadedFromDisk, t.Recomputed));
             Assert.Equal(
-                (reference.MovedToCpu, reference.MovedToDisk, reference.CopiesDropped),
-                (t.MovedToCpu, t.MovedToDisk, t.CopiesDropped));
+                (reference.MovedToCpu, reference.MovedToDisk, reference.CopiesDropped, reference.DroppedFromCpu),
+                (t.MovedToCpu, t.MovedToDisk, t.CopiesDropped, t.DroppedFromCpu));
             Assert.Equal((reference.CpuCount, reference.DiskCount), (cache.CpuBlocks, cache.DiskBlocks));
             foreach (ulong key in seen)
             {
@@ -208,23 +264,28 @@ public class TieredCacheTests
             }
         }
 
-        // Every path is exercised. Observed counts across these four runs: CPU loads 865 or more when the CPU tier
-        // has room, disk loads 88 or more, dropped copies 29 or more.
+        // Every path is exercised. Observed counts across these eight runs: CPU loads 812 or more when the CPU tier
+        // has room; with a disk tier, disk loads 88 or more; without one, keys pushed out of the CPU 133 or more;
+        // dropped copies 29 or more, but only 8 with neither CPU room nor disk, where no lower-tier copy exists.
         var s = cache.Tiers;
         Assert.True(cpu == 0 || s.LoadedFromCpu > 500, $"only {s.LoadedFromCpu} loaded from the CPU");
-        Assert.True(s.LoadedFromDisk > 50, $"only {s.LoadedFromDisk} loaded from disk");
-        Assert.True(s.CopiesDropped > 10, $"only {s.CopiesDropped} copies dropped");
+        Assert.True(!diskTier || s.LoadedFromDisk > 50, $"only {s.LoadedFromDisk} loaded from disk");
+        Assert.True(diskTier || s.DroppedFromCpu > 100, $"only {s.DroppedFromCpu} pushed out of the CPU");
+        Assert.True(s.CopiesDropped > (cpu == 0 && !diskTier ? 4 : 10), $"only {s.CopiesDropped} copies dropped");
     }
 
     [Theory]
-    [InlineData(1, 6, 6)]
-    [InlineData(2, 10, 0)]
-    [InlineData(3, 16, 40)]
-    public void Every_key_lives_in_one_tier_and_every_block_is_counted(int seed, int gpu, int cpu)
+    [InlineData(1, 6, 6, true)]
+    [InlineData(2, 10, 0, true)]
+    [InlineData(3, 16, 40, true)]
+    [InlineData(1, 6, 6, false)]
+    [InlineData(2, 10, 0, false)]
+    [InlineData(3, 16, 40, false)]
+    public void Every_key_lives_in_one_tier_and_every_block_is_counted(int seed, int gpu, int cpu, bool diskTier)
     {
         foreach (IEvictionPolicy policy in new IEvictionPolicy[] { new LruPolicy(), new ArcPolicy(gpu) })
         {
-            var cache = new TieredCache(gpu, blockSize: 4, policy, cpu);
+            var cache = new TieredCache(gpu, blockSize: 4, policy, cpu, diskTier);
             var seen = new HashSet<ulong>();
 
             foreach (var step in RandomSessions.Steps(seed, 4_000))
@@ -243,9 +304,10 @@ public class TieredCacheTests
                 var gpuStats = cache.Stats;
                 Assert.Equal(gpuStats.MissBlocks, t.LoadedFromCpu + t.LoadedFromDisk + t.Recomputed);
                 Assert.Equal(
-                    gpuStats.Evictions - t.LoadedFromCpu - t.LoadedFromDisk - t.CopiesDropped,
+                    gpuStats.Evictions - t.LoadedFromCpu - t.LoadedFromDisk - t.CopiesDropped - t.DroppedFromCpu,
                     cache.CpuBlocks + cache.DiskBlocks);
                 Assert.True(cache.CpuBlocks <= cpu);
+                Assert.True(diskTier ? t.DroppedFromCpu == 0 : cache.DiskBlocks + t.LoadedFromDisk + t.MovedToDisk == 0);
                 Assert.All(seen, key => Assert.True(Where(cache, key).Length <= 1, $"key {key} is in {Where(cache, key)}"));
             }
         }

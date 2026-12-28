@@ -23,6 +23,12 @@ public sealed record TierStats
     public long MovedToDisk { get; init; }
 
     /// <summary>
+    /// Blocks pushed out of CPU memory and forgotten, because the cache has no disk tier. With a CPU capacity of 0,
+    /// every block evicted from the GPU except those in <see cref="CopiesDropped"/>. Always 0 with a disk tier.
+    /// </summary>
+    public long DroppedFromCpu { get; init; }
+
+    /// <summary>
     /// Copies thrown away because the same key was just computed again on the GPU, and a key lives in one tier
     /// only. Either a lower-tier copy the lookup never reached (it had already stopped), or a copy the same
     /// admission evicted from the GPU before caching the key again.

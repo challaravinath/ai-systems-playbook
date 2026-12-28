@@ -6,9 +6,9 @@ namespace KvCache.Tests.Tiers;
 /// The answer key for TieredCache under LRU: the GPU is the plain ReferenceCache, the CPU is a list (oldest first),
 /// disk is a list, and every rule is one obvious line with linear scans. No code shared with TieredCache.
 /// TryStart and TryGrow are the step-by-step path. Lower-tier copies are used only for blocks taken at the start;
-/// a key reached by a grow is computed and its copy dropped.
+/// a key reached by a grow is computed and its copy dropped. Without the disk tier, what the CPU pushes out is gone.
 /// </summary>
-internal sealed class ReferenceTiers(int gpuCapacity, int blockSize, int cpuCapacity)
+internal sealed class ReferenceTiers(int gpuCapacity, int blockSize, int cpuCapacity, bool diskTier = true)
 {
     private readonly ReferenceCache _gpu = new(gpuCapacity, blockSize);
     private readonly List<ulong> _cpu = [];
@@ -21,6 +21,7 @@ internal sealed class ReferenceTiers(int gpuCapacity, int blockSize, int cpuCapa
     public long MovedToCpu { get; private set; }
     public long MovedToDisk { get; private set; }
     public long CopiesDropped { get; private set; }
+    public long DroppedFromCpu { get; private set; }
 
     public bool OnGpu(ulong key) => _gpu.Contains(key);
     public bool OnCpu(ulong key) => _cpu.Contains(key);
@@ -127,19 +128,28 @@ internal sealed class ReferenceTiers(int gpuCapacity, int blockSize, int cpuCapa
             }
             if (cpuCapacity == 0)
             {
-                _disk.Add(key);
-                MovedToDisk++;
+                PushOut(key);
                 continue;
             }
             _cpu.Add(key);
             MovedToCpu++;
             if (_cpu.Count > cpuCapacity)
             {
-                _disk.Add(_cpu[0]);
+                PushOut(_cpu[0]);
                 _cpu.RemoveAt(0);
-                MovedToDisk++;
             }
         }
+    }
+
+    private void PushOut(ulong key)
+    {
+        if (!diskTier)
+        {
+            DroppedFromCpu++;
+            return;
+        }
+        _disk.Add(key);
+        MovedToDisk++;
     }
 
     public void Release(long request)
