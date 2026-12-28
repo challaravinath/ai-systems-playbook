@@ -48,9 +48,9 @@ public sealed record SchedulerCase(string Trace, double Load, Pressure Pressure,
 /// <summary>
 /// The Part B sweep: Llama-3-8B on one simulated A100 80GB, replaying each trace slower than recorded (one GPU can't
 /// serve a cluster's trace at its own speed), at half its base speed, at it and at twice it. Every combination of how
-/// pressure is met, LRU or ARC, the cost model's speeds as published or with one of them halved or doubled
-/// (<see cref="Speeds"/>), and the GPU at all, three quarters and half of the blocks estimated to fit. The base speed
-/// is found per trace and speeds, with <see cref="Reference"/>: at load 1 that case is just able to keep up.
+/// pressure is met, the eviction policy (<see cref="Policies"/>), the cost model's speeds as published or with one of
+/// them halved or doubled (<see cref="Speeds"/>), and the GPU at all, three quarters and half of the blocks estimated
+/// to fit. The base speed is found per trace and speeds, with <see cref="Reference"/>: at load 1 that case is just able to keep up.
 /// <para>
 /// Scheduler settings are vLLM's defaults for an A100 serving requests through its API server: a budget of 2048
 /// tokens a step and at most 256 requests running (arg_utils.py; the A100 is kept off the larger H100 defaults,
@@ -75,7 +75,12 @@ public static class SchedulerGrid
     /// </summary>
     public static readonly IReadOnlyList<double> Loads = [0.5, 1, 2];
     public static readonly IReadOnlyList<double> GpuShares = [1, 0.75, 0.5];
-    public static readonly IReadOnlyList<string> Policies = ["LRU", "ARC"];
+
+    /// <summary>
+    /// LRU, the paper's ARC, and ARC with its lists ordered by release (<see cref="ArcPolicy"/>). The third was added
+    /// after seeing the first two's results: compare their recomputed tokens per pre-emption.
+    /// </summary>
+    public static readonly IReadOnlyList<string> Policies = ["LRU", "ARC", "ARC-release"];
 
     private static readonly ModelProfile Model = ModelProfile.Llama3_8B;
     private static readonly HardwareProfile Gpu = HardwareProfile.A100Sxm80GB;
@@ -145,7 +150,8 @@ public static class SchedulerGrid
         {
             "LRU" => new LruPolicy(),
             "ARC" => new ArcPolicy(blocks),
-            _ => throw new ArgumentException($"Unknown policy {c.Policy}; the sweep runs LRU and ARC.", nameof(c)),
+            "ARC-release" => new ArcPolicy(blocks, byRelease: true),
+            _ => throw new ArgumentException($"Unknown policy {c.Policy}; the sweep runs {string.Join(", ", Policies)}.", nameof(c)),
         };
         return c.Pressure == Pressure.CpuTier
             ? new TieredCache(blocks, BlockSize, policy, blocks * SweepGrid.CpuMultiple, diskTier: false)

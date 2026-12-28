@@ -9,7 +9,7 @@ using KvCache.Traces;
 ///   dotnet run -c Release --project experiments/KvCache.Experiments -- --scheduler &lt;data folder&gt; [--out dir] [--quick]
 ///
 /// The results are written once, when every run is done, so a file never mixes two builds. --quick runs the published
-/// speeds on the whole GPU only (36 runs), for a short check. Latencies are simulated time on one simulated A100
+/// speeds on the whole GPU only (54 runs), for a short check. Latencies are simulated time on one simulated A100
 /// replaying each trace slower than recorded; the trace came from a cluster. The CSV is the same on every run.
 /// Exit code: 0 when every run keeps the rules, 1 when one breaks a rule or fails (the sweep stops, says why in a
 /// -failed.md file and leaves earlier results alone), 2 on bad arguments or missing trace files.
