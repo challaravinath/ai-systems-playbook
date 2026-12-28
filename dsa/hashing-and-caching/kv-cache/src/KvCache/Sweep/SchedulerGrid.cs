@@ -10,7 +10,7 @@ public enum Pressure
 {
     /// <summary>Pre-empt by recompute, vLLM V1's way, on the GPU alone.</summary>
     Recompute,
-    /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with V0's default swap space.</summary>
+    /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with the case's swap space.</summary>
     Swap,
     /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.</summary>
     CpuTier,
@@ -57,10 +57,11 @@ public sealed record SchedulerCase(
 /// Scheduler settings are vLLM's defaults for an A100 serving requests through its API server: a budget of 2048
 /// tokens a step and at most 256 requests running (arg_utils.py; the A100 is kept off the larger H100 defaults,
 /// "Setting large `max_num_batched_tokens` for A100 reduces throughput"), with chunked prefill on, as vLLM sets it
-/// for models that support it. Swap space is V0's default, "swap_space: float = 4  # GiB" (v0.6.3). Swap runs
+/// for models that support it. In the sweep, swap space is V0's default, "swap_space: float = 4  # GiB" (v0.6.3). Swap runs
 /// mix versions: V0 had swap but, for this model, chunked prefill off and a budget of 8192; no vLLM release ran swap
 /// with today's defaults. With 64 blocks the swap space holds a few long requests, so under pressure most swap
 /// attempts fall back to recompute (this project's choice); report swaps next to pre-emptions.
+/// <see cref="SwapCases"/> is a smaller set of runs with more swap space.
 /// </para>
 /// </summary>
 public static class SchedulerGrid

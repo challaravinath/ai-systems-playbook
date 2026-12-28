@@ -66,7 +66,8 @@ public class SchedulerSweepTests
     public void A_swap_run_gets_its_own_swap_space()
     {
         // Seven 67-block prompts fill 469 of the GPU's 476 blocks, then each writes 1,100 tokens, so some must be
-        // pre-empted. A victim holds at least 67 blocks: too many for 4 GiB (64), few enough for 16 GiB (256).
+        // pre-empted. With 4 GiB (64 blocks) the victim holds its whole prompt, 67 blocks or more, and doesn't fit;
+        // 16 GiB (256 blocks) has room.
         IReadOnlyList<TraceRequest> trace = [.. Enumerable.Range(0, 12).Select(i =>
             new TraceRequest(0, [.. Enumerable.Range(0, 67).Select(k => (ulong)((i + 1) * 1_000 + k))], 1_100, 67 * 512, 1_100))];
         var c = new SchedulerCase("t", 1, Pressure.Swap, "LRU", Speeds.Normal, 0.5);
