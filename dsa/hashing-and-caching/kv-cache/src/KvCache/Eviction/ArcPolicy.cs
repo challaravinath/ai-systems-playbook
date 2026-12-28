@@ -29,6 +29,15 @@ namespace KvCache.Eviction;
 /// plain copy of the figure.</item>
 /// </list>
 /// </para>
+/// <para>
+/// The paper's pages stand alone, but a KV block is found only if every block before it in its prompt is cached.
+/// The figure orders each list by access, and a request's first block is accessed first, so it is the first to be
+/// evicted, and the blocks after it, still cached, can't be found. With <c>byRelease</c>, a change of this project,
+/// a block released moves to the recent end of its list. A request releases its last block first, as vLLM does, so
+/// within a list it loses its end first. Which list a key is in, the ghosts' rules and p stay as in the figure.
+/// Two limits: a request's blocks can be in both lists, and REPLACE may take a start in T2 before an end in T1; and a
+/// cached key met behind a request's first miss still moves by that access, start first.
+/// </para>
 /// </summary>
 public sealed class ArcPolicy : IEvictionPolicy
 {
@@ -51,16 +60,18 @@ public sealed class ArcPolicy : IEvictionPolicy
     private readonly LinkedList<Entry> _b2 = new();
     private readonly Dictionary<ulong, Entry> _entries = [];
     private readonly Dictionary<int, Entry> _kept = [];
+    private readonly bool _byRelease;
 
     // A key that missed and is waiting for its block. Figure 4 runs REPLACE before the key joins its list, so the
     // key joins at the next call, after any eviction made for it.
     private Entry? _arriving;
     private bool _arrivingFromB2;
 
-    public ArcPolicy(int capacity)
+    public ArcPolicy(int capacity, bool byRelease = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         Capacity = capacity;
+        _byRelease = byRelease;
     }
 
     /// <summary>c in the paper, the number of blocks in the pool.</summary>
@@ -154,6 +165,8 @@ public sealed class ArcPolicy : IEvictionPolicy
         if (!_kept.TryAdd(block, entry))
             throw new InvalidOperationException($"Block {block} is already kept.");
         entry.Block = block;
+        if (_byRelease)
+            MoveToEnd(entry, entry.Place, entry.Place == Place.T1 ? _t1 : _t2);
     }
 
     public void OnReused(int block)

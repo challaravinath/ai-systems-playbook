@@ -283,7 +283,7 @@ public class TieredCacheTests
     [InlineData(3, 16, 40, false)]
     public void Every_key_lives_in_one_tier_and_every_block_is_counted(int seed, int gpu, int cpu, bool diskTier)
     {
-        foreach (IEvictionPolicy policy in new IEvictionPolicy[] { new LruPolicy(), new ArcPolicy(gpu) })
+        foreach (IEvictionPolicy policy in new IEvictionPolicy[] { new LruPolicy(), new ArcPolicy(gpu), new ArcPolicy(gpu, byRelease: true) })
         {
             var cache = new TieredCache(gpu, blockSize: 4, policy, cpu, diskTier);
             var seen = new HashSet<ulong>();

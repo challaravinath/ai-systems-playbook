@@ -234,6 +234,77 @@ public class ArcPolicyTests
         Assert.Equal(0, arc.Count);
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 3)]
+    public void By_release_order_a_request_loses_its_last_block_first(bool byRelease, int stillFound)
+    {
+        // Request A's prompt fills the cache and A finishes. B needs one block.
+        var cache = new PrefixCache(capacity: 4, blockSize: 4, new ArcPolicy(4, byRelease));
+        ulong[] a = [1, 2, 3, 4];
+        Assert.NotNull(cache.TryAdmit(1, a, privateTokens: 0));
+        cache.Release(1);
+        Assert.NotNull(cache.TryAdmit(2, [9], privateTokens: 0));
+
+        // The paper's order gives up block 1, read first, and nothing after it can be found. By release it is block 4.
+        Assert.Equal(stillFound, cache.Lookup(a).OnGpu);
+        Assert.Equal(3, a.Count(cache.Contains));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 3)]
+    public void By_release_order_holds_for_blocks_used_twice(bool byRelease, int stillFound)
+    {
+        var cache = new PrefixCache(capacity: 4, blockSize: 4, new ArcPolicy(4, byRelease));
+        ulong[] a = [1, 2, 3, 4];
+        for (int request = 1; request <= 2; request++)
+        {
+            Assert.NotNull(cache.TryAdmit(request, a, privateTokens: 0));
+            cache.Release(request);
+        }
+
+        // All four are in T2 now, and T1 is empty, so the block for 9 comes from T2.
+        Assert.NotNull(cache.TryAdmit(3, [9], privateTokens: 0));
+
+        Assert.Equal(stillFound, cache.Lookup(a).OnGpu);
+    }
+
+    [Fact]
+    public void By_release_order_a_start_in_T2_can_still_go_before_its_end_in_T1()
+    {
+        // The order holds within a list, not across them. 3 was used twice (T2), the 31 after it once (T1).
+        var cache = new PrefixCache(capacity: 3, blockSize: 4, new ArcPolicy(3, byRelease: true));
+        ulong[][] prompts = [[1, 11, 111], [3], [3, 31, 311], [1, 11]];
+        for (int i = 0; i < prompts.Length; i++)
+        {
+            Assert.NotNull(cache.TryAdmit(i, prompts[i], privateTokens: 0));
+            cache.Release(i);
+        }
+
+        Assert.False(cache.Contains(3));
+        Assert.True(cache.Contains(31));
+    }
+
+    [Fact]
+    public void By_release_order_a_key_stays_in_its_list()
+    {
+        var arc = new ArcPolicy(capacity: 4, byRelease: true);
+        arc.OnAccess(1, hit: false);
+        arc.OnAccess(2, hit: false);
+        arc.OnAccess(2, hit: true);
+        Assert.Equal((1, 1, 0, 0), arc.Sizes);
+
+        arc.OnKept(block: 0, key: 1);
+        arc.OnKept(block: 1, key: 2);
+
+        // Being released isn't a use: 1 is still seen once, 2 twice, and p hasn't moved.
+        Assert.Equal((1, 1, 0, 0), arc.Sizes);
+        Assert.Equal(0, arc.Target);
+        Assert.True(arc.TryEvict(out _, out ulong first));
+        Assert.Equal(1UL, first);
+    }
+
     [Fact]
     public void Broken_calls_are_refused()
     {
@@ -256,12 +327,15 @@ public class ArcPolicyTests
     /// step the lists must agree with the cache, and the paper's bounds must hold.
     /// </summary>
     [Theory]
-    [InlineData(1, 6)]
-    [InlineData(2, 12)]
-    [InlineData(3, 30)]
-    public void Under_random_sessions_the_lists_agree_with_the_cache(int seed, int capacity)
+    [InlineData(1, 6, false)]
+    [InlineData(2, 12, false)]
+    [InlineData(3, 30, false)]
+    [InlineData(1, 6, true)]
+    [InlineData(2, 12, true)]
+    [InlineData(3, 30, true)]
+    public void Under_random_sessions_the_lists_agree_with_the_cache(int seed, int capacity, bool byRelease)
     {
-        var arc = new ArcPolicy(capacity);
+        var arc = new ArcPolicy(capacity, byRelease);
         var cache = new PrefixCache(capacity, blockSize: 4, arc);
         double highest = 0, previous = 0;
         int downs = 0;

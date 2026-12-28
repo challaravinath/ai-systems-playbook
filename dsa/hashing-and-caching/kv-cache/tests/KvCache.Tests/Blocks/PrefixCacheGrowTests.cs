@@ -208,12 +208,15 @@ public class PrefixCacheGrowTests
     /// stay exactly the cache's: a forgotten key left behind in T1 or T2 would turn a later miss into a repeat.
     /// </summary>
     [Theory]
-    [InlineData(1, 6)]
-    [InlineData(2, 12)]
-    [InlineData(3, 30)]
-    public void Arc_tracks_the_same_keys_as_the_cache_when_requests_end_early(int seed, int capacity)
+    [InlineData(1, 6, false)]
+    [InlineData(1, 6, true)]
+    [InlineData(2, 12, false)]
+    [InlineData(2, 12, true)]
+    [InlineData(3, 30, false)]
+    [InlineData(3, 30, true)]
+    public void Arc_tracks_the_same_keys_as_the_cache_when_requests_end_early(int seed, int capacity, bool byRelease)
     {
-        var arc = new ArcPolicy(capacity);
+        var arc = new ArcPolicy(capacity, byRelease);
         var cache = new PrefixCache(capacity, 4, arc);
         var rng = new Random(seed + 100);
         var held = new Dictionary<long, (int Hits, int Blocks, IReadOnlyList<ulong> Keys)>();
