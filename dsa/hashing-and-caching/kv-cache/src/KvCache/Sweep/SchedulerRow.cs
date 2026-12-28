@@ -17,7 +17,8 @@ namespace KvCache.Sweep;
 /// were moved up from CPU memory, <see cref="MovedToCpu"/> went down to it, <see cref="DroppedFromCpu"/> were pushed
 /// out of it and forgotten (the sweep has no disk tier), and <see cref="CopiesDropped"/> were lower-tier copies
 /// thrown away because the key was computed again.
-/// <see cref="PeakHeld"/> is the most GPU blocks held at once: below <see cref="GpuBlocks"/>, the GPU's size didn't bind.
+/// <see cref="PeakHeld"/> is the most GPU blocks running requests held at once. Below <see cref="GpuBlocks"/>, they never
+/// filled the GPU, but its size can still have cost reuse: blocks kept for later requests aren't held, and are evicted.
 /// <see cref="RecomputedTokens"/> are tokens a request computed again after losing them to a recompute pre-emption.
 /// </summary>
 public sealed record SchedulerRow(

@@ -15,7 +15,7 @@ public class SchedulerGridTests
         // 2 traces x 3 loads x 3 ways to meet pressure x 2 policies x 7 speeds x 3 GPU sizes.
         Assert.Equal(756, cases.Count);
         Assert.Equal(cases.Count, cases.Distinct().Count());
-        Assert.Equal([1.0, 2.0, 4.0], cases.Select(c => c.Load).Distinct().Order());
+        Assert.Equal([0.5, 1.0, 2.0], cases.Select(c => c.Load).Distinct().Order());
         Assert.Equal(Enum.GetValues<Speeds>(), cases.Select(c => c.Speeds).Distinct().Order());
         Assert.Equal([0.5, 0.75, 1.0], cases.Select(c => c.GpuShare).Distinct().Order());
         Assert.Equal(["ARC", "LRU"], cases.Select(c => c.Policy).Distinct().Order());

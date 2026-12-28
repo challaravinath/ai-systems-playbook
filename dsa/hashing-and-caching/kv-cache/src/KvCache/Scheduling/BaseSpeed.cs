@@ -3,7 +3,7 @@ namespace KvCache.Scheduling;
 /// <summary>
 /// Finds the base speed for a replay on one GPU: the fastest speed at which the GPU keeps up with the trace. A trace
 /// recorded on a cluster can be more than one simulated GPU can serve at its own speed, so it is replayed slower, and
-/// heavier loads are then set relative to this base.
+/// the sweep's loads are then set relative to this base.
 /// <para>
 /// Keeping up: every request's wait for its first token is divided by its own queue-free wait, from a replay so slow
 /// that the trace's requests barely queue (<see cref="QueueFree"/>), and in every quarter of the trace, by arrival,
