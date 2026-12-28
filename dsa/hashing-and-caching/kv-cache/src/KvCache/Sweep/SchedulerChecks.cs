@@ -37,13 +37,22 @@ public static class SchedulerChecks
             Add("held", $"{row.PeakHeld} blocks held at most on a GPU of {row.GpuBlocks}");
         if (row.Preemptions == 0 && row.RecomputedTokens != 0)
             Add("recomputed", $"{row.RecomputedTokens} tokens recomputed with no pre-emption");
-        if (row.Case.Pressure != Pressure.CpuTier
+        if (row.Case.Pressure is not (Pressure.CpuTier or Pressure.CpuTierCharged)
             && (row.LoadedFromCpu != 0 || row.MovedToCpu != 0 || row.DroppedFromCpu != 0 || row.CopiesDropped != 0))
             Add("tier", "lower-tier traffic without a CPU tier");
         // A block reaches CPU memory only from the GPU, and each time it does it is loaded back or pushed out at most
         // once. Dropped copies are left out: some never reached the CPU.
         else if (row.LoadedFromCpu + row.DroppedFromCpu > row.MovedToCpu)
             Add("moved", $"{row.LoadedFromCpu} loaded and {row.DroppedFromCpu} pushed out of the {row.MovedToCpu} moved to the CPU");
+        // What the clock was charged for. Swap's own copies depend on what the GPU still held, so they aren't checked.
+        long copies = row.Case.Pressure switch
+        {
+            Pressure.CpuTier => row.LoadedFromCpu,
+            Pressure.CpuTierCharged => row.LoadedFromCpu + row.MovedToCpu,
+            _ => 0,
+        };
+        if (row.Case.Pressure != Pressure.Swap && row.BlocksCopied != copies)
+            Add("copied", $"{row.BlocksCopied} blocks charged as copies against {copies} moved");
         // First starts find blocks on the GPU or in CPU memory. Every block they found was a GPU hit or a load; returns
         // after a pre-emption can add more of both, so with no pre-emption the two are equal.
         long ceiling = (row.HitBlocks + row.LoadedFromCpu) * SchedulerGrid.BlockSize;

@@ -12,8 +12,13 @@ public enum Pressure
     Recompute,
     /// <summary>Pre-empt by swapping to CPU memory, vLLM V0's way, with the case's swap space.</summary>
     Swap,
-    /// <summary>Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.</summary>
+    /// <summary>
+    /// Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.
+    /// Loading back costs its copy time and dropping down is free: the tier's best case.
+    /// </summary>
     CpuTier,
+    /// <summary>The same tier, with the full copy time charged for blocks dropping down too: its worst case.</summary>
+    CpuTierCharged,
 }
 
 /// <summary>
@@ -162,7 +167,8 @@ public static class SchedulerGrid
 
     public static SchedulerOptions Options(Pressure pressure, double swapGiB = SwapSpaceGiB) => pressure == Pressure.Swap
         ? new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Swap, BlocksIn(swapGiB))
-        : new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Recompute);
+        : new SchedulerOptions(TokenBudget, MaxRunning, ChunkedPrefill, PreemptionMode.Recompute,
+            chargeMovesDown: pressure == Pressure.CpuTierCharged);
 
     /// <summary>
     /// A fresh cache for the case. With a CPU tier it holds <see cref="SweepGrid.CpuMultiple"/> times the GPU, as in
@@ -180,7 +186,7 @@ public static class SchedulerGrid
             "ARC-release" => new ArcPolicy(blocks, byRelease: true),
             _ => throw new ArgumentException($"Unknown policy {c.Policy}; the sweep runs {string.Join(", ", Policies)}.", nameof(c)),
         };
-        return c.Pressure == Pressure.CpuTier
+        return c.Pressure is Pressure.CpuTier or Pressure.CpuTierCharged
             ? new TieredCache(blocks, BlockSize, policy, blocks * SweepGrid.CpuMultiple, diskTier: false)
             : new PrefixCache(blocks, BlockSize, policy);
     }

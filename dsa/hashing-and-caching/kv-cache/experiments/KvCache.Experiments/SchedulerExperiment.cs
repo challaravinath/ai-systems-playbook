@@ -10,7 +10,7 @@ using KvCache.Traces;
 ///     --scheduler [--swap-space] &lt;data folder&gt; [--out dir] [--quick]
 ///
 /// The results are written once, when every run is done, so a file never mixes two builds. --quick runs the published
-/// speeds on the whole GPU only (54 runs), for a short check. --swap-space runs <see cref="SchedulerGrid.SwapCases"/>
+/// speeds on the whole GPU only (72 runs), for a short check. --swap-space runs <see cref="SchedulerGrid.SwapCases"/>
 /// instead (72 runs, 24 with --quick), swap with 4, 16 and 64 GiB next to recompute, into files of its own. Latencies are simulated time on one simulated A100
 /// replaying each trace slower than recorded; the trace came from a cluster. The CSV is the same on every run.
 /// Exit code: 0 when every run keeps the rules, 1 when one breaks a rule or fails (the sweep stops, says why in a
