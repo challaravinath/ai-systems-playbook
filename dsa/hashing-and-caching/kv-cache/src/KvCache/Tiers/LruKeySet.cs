@@ -2,7 +2,7 @@ namespace KvCache.Tiers;
 
 /// <summary>
 /// One lower tier (CPU memory), a bounded set of block keys. When it's full, adding a key pushes out the key that
-/// was added longest ago, and the caller moves that key down to the next tier.
+/// was added longest ago, and the caller decides what happens to it: moved down to the next tier, or forgotten.
 /// The code is a first-in, first-out queue. It is LRU only because of a promise the caller keeps: every key used
 /// from this tier is removed from it (moved up to the GPU, as tiers are exclusive). Then no key is used while it
 /// stays here, so earliest added is least recently used. A caller that used a key and left it here would get FIFO,

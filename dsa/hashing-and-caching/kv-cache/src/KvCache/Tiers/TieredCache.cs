@@ -6,6 +6,7 @@ namespace KvCache.Tiers;
 /// <summary>
 /// The GPU prefix cache with two tiers below it: CPU memory (bounded, <see cref="LruKeySet"/>) and disk
 /// (unbounded). A block evicted from the GPU moves down to the CPU; a key pushed out of the CPU moves down to disk.
+/// The disk tier can be left out; then a key pushed out of the CPU is forgotten, and must be computed again.
 /// Only keys move, as counts: no bytes and no transfer time.
 /// The CPU tier keeps keys in the order they arrive from the GPU. With LRU on the GPU that is the order of last
 /// use, so the CPU tier is LRU. With ARC on the GPU, ARC can evict a recently used key before an older one, so the
@@ -49,13 +50,14 @@ public sealed class TieredCache : IGrowableBlockManager
     private readonly Demoting _policy;
     private readonly LruKeySet _cpu;
     private readonly HashSet<ulong> _disk = [];
+    private readonly bool _diskTier;
     private readonly Dictionary<long, Queue<ulong>> _keysLeft = [];
 
     // Per running request, its GPU hits plus the blocks it loaded at the start: all full, never to be forgotten.
     private readonly Dictionary<long, int> _fullAtStart = [];
     private TierStats _tiers = new();
 
-    public TieredCache(int gpuCapacity, int blockSize, IEvictionPolicy policy, int cpuCapacity)
+    public TieredCache(int gpuCapacity, int blockSize, IEvictionPolicy policy, int cpuCapacity, bool diskTier = true)
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (policy is BeladyPolicy)
@@ -63,6 +65,7 @@ public sealed class TieredCache : IGrowableBlockManager
         _policy = new Demoting(policy);
         _gpu = new PrefixCache(gpuCapacity, blockSize, _policy);
         _cpu = new LruKeySet(cpuCapacity);
+        _diskTier = diskTier;
     }
 
     public int Capacity => _gpu.Capacity;
@@ -120,12 +123,13 @@ public sealed class TieredCache : IGrowableBlockManager
             taken.Add(keysLeft.Dequeue());
 
         long dropped = DropCopies(taken, loaded: []);
-        var (toCpu, toDisk, droppedEvicted) = MoveEvictedDown();
+        var (toCpu, toDisk, forgotten, droppedEvicted) = MoveEvictedDown();
         _tiers = _tiers with
         {
             Recomputed = _tiers.Recomputed + taken.Count,
             MovedToCpu = _tiers.MovedToCpu + toCpu,
             MovedToDisk = _tiers.MovedToDisk + toDisk,
+            DroppedFromCpu = _tiers.DroppedFromCpu + forgotten,
             CopiesDropped = _tiers.CopiesDropped + dropped + droppedEvicted,
         };
         return true;
@@ -171,7 +175,7 @@ public sealed class TieredCache : IGrowableBlockManager
         var loaded = run.Take(loadedCount).ToHashSet();
 
         long dropped = DropCopies(keys.Skip(gpuHits).Take(taken), loaded);
-        var (toCpu, toDisk, droppedEvicted) = MoveEvictedDown();
+        var (toCpu, toDisk, forgotten, droppedEvicted) = MoveEvictedDown();
         if (gpuHits + taken < keys.Count)
             _keysLeft[request] = new Queue<ulong>(keys.Skip(gpuHits + taken));
         _fullAtStart[request] = got.HitBlocks + loadedCount;
@@ -183,6 +187,7 @@ public sealed class TieredCache : IGrowableBlockManager
             Recomputed = _tiers.Recomputed + taken - loadedCount,
             MovedToCpu = _tiers.MovedToCpu + toCpu,
             MovedToDisk = _tiers.MovedToDisk + toDisk,
+            DroppedFromCpu = _tiers.DroppedFromCpu + forgotten,
             CopiesDropped = _tiers.CopiesDropped + dropped + droppedEvicted,
         };
         return got;
@@ -228,10 +233,13 @@ public sealed class TieredCache : IGrowableBlockManager
         return dropped;
     }
 
-    /// <summary>The GPU's evictions in this call move down, oldest first. A key the GPU holds again is dropped.</summary>
-    private (long ToCpu, long ToDisk, long Dropped) MoveEvictedDown()
+    /// <summary>
+    /// The GPU's evictions in this call move down, oldest first. A key the GPU holds again is dropped. A key the CPU
+    /// pushes out goes to disk, or is forgotten when there is no disk tier.
+    /// </summary>
+    private (long ToCpu, long ToDisk, long Forgotten, long Dropped) MoveEvictedDown()
     {
-        long toCpu = 0, toDisk = 0, dropped = 0;
+        long toCpu = 0, toDisk = 0, forgotten = 0, dropped = 0;
         foreach (ulong key in _policy.TakeEvicted())
         {
             if (_gpu.Contains(key))
@@ -242,14 +250,20 @@ public sealed class TieredCache : IGrowableBlockManager
             ulong? down = _cpu.Add(key);
             if (down != key)
                 toCpu++;
-            if (down is { } pushed)
+            if (down is not { } pushed)
+                continue;
+            if (_diskTier)
             {
                 if (!_disk.Add(pushed))
                     throw new InvalidOperationException($"Key {pushed} was already on disk; tiers must be exclusive.");
                 toDisk++;
             }
+            else
+            {
+                forgotten++;
+            }
         }
-        return (toCpu, toDisk, dropped);
+        return (toCpu, toDisk, forgotten, dropped);
     }
 
     // Passes every call through to the GPU's policy and notes each key it evicts, so the evicted keys can move

@@ -238,14 +238,18 @@ public class TieredCacheGrowTests
     /// every count and every key's tier must match the plain reference.
     /// </summary>
     [Theory]
-    [InlineData(1, 6, 0)]
-    [InlineData(2, 6, 6)]
-    [InlineData(3, 10, 24)]
-    [InlineData(4, 16, 40)]
-    public void Matches_the_reference_tiers_when_requests_grow(int seed, int gpu, int cpu)
+    [InlineData(1, 6, 0, true)]
+    [InlineData(2, 6, 6, true)]
+    [InlineData(3, 10, 24, true)]
+    [InlineData(4, 16, 40, true)]
+    [InlineData(1, 6, 0, false)]
+    [InlineData(2, 6, 6, false)]
+    [InlineData(3, 10, 24, false)]
+    [InlineData(4, 16, 40, false)]
+    public void Matches_the_reference_tiers_when_requests_grow(int seed, int gpu, int cpu, bool diskTier)
     {
-        var cache = Lru(gpu, cpu);
-        var reference = new ReferenceTiers(gpu, blockSize: 4, cpu);
+        var cache = new TieredCache(gpu, blockSize: 4, new LruPolicy(), cpu, diskTier);
+        var reference = new ReferenceTiers(gpu, blockSize: 4, cpu, diskTier);
         var rng = new Random(seed + 100);
         var running = new List<long>();
         var seen = new HashSet<ulong>();
@@ -295,8 +299,8 @@ public class TieredCacheGrowTests
                 (reference.LoadedFromCpu, reference.LoadedFromDisk, reference.Recomputed),
                 (t.LoadedFromCpu, t.LoadedFromDisk, t.Recomputed));
             Assert.Equal(
-                (reference.MovedToCpu, reference.MovedToDisk, reference.CopiesDropped),
-                (t.MovedToCpu, t.MovedToDisk, t.CopiesDropped));
+                (reference.MovedToCpu, reference.MovedToDisk, reference.CopiesDropped, reference.DroppedFromCpu),
+                (t.MovedToCpu, t.MovedToDisk, t.CopiesDropped, t.DroppedFromCpu));
             Assert.Equal((reference.CpuCount, reference.DiskCount), (cache.CpuBlocks, cache.DiskBlocks));
             Assert.Equal(cache.Stats.MissBlocks, t.LoadedFromCpu + t.LoadedFromDisk + t.Recomputed);
             foreach (ulong key in seen)
@@ -308,8 +312,12 @@ public class TieredCacheGrowTests
         }
 
         var s = cache.Tiers;
-        Assert.True(s.LoadedFromDisk > 20, $"only {s.LoadedFromDisk} loaded from disk");
-        Assert.True(s.CopiesDropped > 10, $"only {s.CopiesDropped} copies dropped");
-        Assert.True(partialLoads > 20, $"only {partialLoads} starts took fewer blocks than they could load");
+        // With neither CPU room nor disk there is no lower tier, so nothing can load and few copies are dropped (7).
+        // Without disk, keys pushed out of the CPU: 141 or more.
+        bool lowerTier = cpu > 0 || diskTier;
+        Assert.True(!diskTier || s.LoadedFromDisk > 20, $"only {s.LoadedFromDisk} loaded from disk");
+        Assert.True(diskTier || s.DroppedFromCpu > 100, $"only {s.DroppedFromCpu} pushed out of the CPU");
+        Assert.True(s.CopiesDropped > (lowerTier ? 10 : 4), $"only {s.CopiesDropped} copies dropped");
+        Assert.True(!lowerTier || partialLoads > 20, $"only {partialLoads} starts took fewer blocks than they could load");
     }
 }
