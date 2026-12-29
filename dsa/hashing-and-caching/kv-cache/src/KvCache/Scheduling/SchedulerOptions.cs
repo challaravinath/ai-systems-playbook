@@ -85,7 +85,8 @@ public readonly record struct Cancellation(long RequestId, double AtMs);
 /// <see cref="SwappedOut"/> were swapped out (the rest were recomputed). <see cref="SwappedIn"/> counts swapped
 /// requests that resumed. <see cref="BlocksCopied"/> includes the blocks swapped out and in,
 /// and blocks evicted into a CPU tier when <see cref="SchedulerOptions.ChargeMovesDown"/> is on.
+/// <see cref="AttentionPairs"/> is <see cref="CostModel.AttentionPairs"/> summed over the requests it computed.
 /// </summary>
 public readonly record struct StepRecord(
     long Step, double StartMs, double EndMs, int BatchedTokens, long ContextTokens, int BlocksCopied, int Running, int Waiting,
-    int WaitedForBlocks, int Preempted, int SwappedOut = 0, int SwappedIn = 0);
+    int WaitedForBlocks, int Preempted, int SwappedOut = 0, int SwappedIn = 0, long AttentionPairs = 0);

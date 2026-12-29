@@ -211,8 +211,8 @@ public class SchedulerMatchesReferenceTests
             var e = reference.Steps[i];
             var g = steps[i];
             Assert.Equal(
-                (e.Start, e.End, e.Batched, e.Context, e.Copies, e.Running, e.Waiting, e.Waited, e.Preempted, e.SwappedOut, e.SwappedIn),
-                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks, g.Preempted,
+                (e.Start, e.End, e.Batched, e.Context, e.Pairs, e.Copies, e.Running, e.Waiting, e.Waited, e.Preempted, e.SwappedOut, e.SwappedIn),
+                (g.StartMs, g.EndMs, g.BatchedTokens, g.ContextTokens, g.AttentionPairs, g.BlocksCopied, g.Running, g.Waiting, g.WaitedForBlocks, g.Preempted,
                     g.SwappedOut, g.SwappedIn));
         }
         for (int i = 0; i < requests.Count; i++)

@@ -324,10 +324,12 @@ public sealed class Scheduler
         if (batched == 0 && copies == 0)
             return preempted > 0;
 
+        long pairs = scheduled.Sum(s => CostModel.AttentionPairs(s.Tokens, s.Request.ComputedTokens));
         double start = ClockMs;
-        ClockMs += _cost.StepMs(batched, context, copies, _cache.BlockSize);
+        ClockMs += _cost.StepMs(batched, context, copies, _cache.BlockSize, pairs);
         OnStep?.Invoke(new StepRecord(
-            _step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks, preempted, swappedOut, swappedIn));
+            _step++, start, ClockMs, batched, context, copies, _running.Count, _waiting.Count, waitedForBlocks, preempted, swappedOut, swappedIn,
+            pairs));
 
         foreach (var (r, tokens) in scheduled)
         {
