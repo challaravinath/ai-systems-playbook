@@ -82,6 +82,23 @@ public class SchedulerTests
     }
 
     [Fact]
+    public void A_step_pays_for_attention_over_everything_before_its_new_tokens()
+    {
+        // The first request leaves blocks 1 to 100 cached (400 tokens). The second finds them and computes 400 more in
+        // chunks of 300 and 100, then writes one more token.
+        ulong[] cached = [.. Enumerable.Range(1, 100).Select(k => (ulong)k)];
+        ulong[] longer = [.. cached, .. Enumerable.Range(1_001, 100).Select(k => (ulong)k)];
+        var (scheduler, steps) = Make(Gpu(400), budget: 300, chunked: true);
+
+        scheduler.Run([Req(0, 0, 400, 1, cached), Req(1, 100_000, 800, 2, longer)]);
+
+        Assert.Equal([300, 100, 300, 100, 1], steps.Select(s => s.BatchedTokens));
+        // 300 x 301 / 2; then 100 x 300 + 100 x 101 / 2; 300 x 400 + 45,150; 100 x 700 + 5,050; 800 + 1.
+        Assert.Equal([45_150L, 35_050, 165_150, 75_050, 801], steps.Select(s => s.AttentionPairs));
+        Assert.Equal(Cost.StepMs(300, 400, 0, Bs, 165_150), steps[2].EndMs - steps[2].StartMs, 6);
+    }
+
+    [Fact]
     public void No_more_than_the_running_limit_run_at_once()
     {
         var (scheduler, steps) = Make(Gpu(32), budget: 100, maxRunning: 2);

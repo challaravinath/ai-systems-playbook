@@ -66,7 +66,7 @@ internal sealed class ReferenceScheduler(
 
     internal readonly record struct Step(
         double Start, double End, int Batched, long Context, int Copies, int Running, int Waiting, int Waited, int Preempted,
-        int SwappedOut, int SwappedIn);
+        int SwappedOut, int SwappedIn, long Pairs);
 
     private readonly ReferenceCache _cache = new(capacity, blockSize);
 
@@ -315,9 +315,15 @@ internal sealed class ReferenceScheduler(
                 continue;
             }
 
+            // Token by token: each new token meets every token before it and itself.
+            long pairs = 0;
+            foreach (var (j, tokens) in work)
+                for (int p = j.Computed; p < j.Computed + tokens; p++)
+                    pairs += p + 1;
+
             double start = clock;
-            clock += cost.StepMs(batched, context, copies, blockSize);
-            Steps.Add(new Step(start, clock, batched, context, copies, running.Count, waiting.Count, waited, preempted, swappedOut, swappedIn));
+            clock += cost.StepMs(batched, context, copies, blockSize, pairs);
+            Steps.Add(new Step(start, clock, batched, context, copies, running.Count, waiting.Count, waited, preempted, swappedOut, swappedIn, pairs));
 
             foreach (var (j, tokens) in work)
             {
