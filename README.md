@@ -41,6 +41,7 @@ This playbook takes one real AI problem at a time and works it through properly:
 | [Top-k and top-p sampling](dsa/heaps/top-k-top-p-sampling/) | Size-k min-heap, heapify and pop, quickselect, stable softmax | vLLM sampler order, Hugging Face top-k / top-p warpers, nucleus sampling paper | Done, 67 tests |
 | [Dynamic batcher](dsa/concurrency/dynamic-batcher/) | Bounded channel, one reader loop, a completion slot per caller, a frozen dictionary of models | Triton dynamic batcher, Hugging Face TEI, Clipper, NVIDIA BERT batch timings, Azure LLM inference trace | Done, 59 tests |
 | [Vector search](dsa/search/vector-search/) | Part A, IVF: k-means, inverted lists, size-k heap, recall vs exact search. Part B, HNSW: layered graph, greedy search, neighbour selection heuristic | RAG paper (MIPS over a FAISS index), FAISS IVF, pgvector ivfflat and hnsw, HNSW paper, SIFT1M | Parts A and B done, 145 tests |
+| [KV cache for multi-turn sessions](dsa/hashing-and-caching/kv-cache/) | Part A, the block manager: chained block hashing, reference counts, LRU and ARC eviction, Belady as the yardstick, CPU and disk tiers. Part B, the scheduler: a token budget per step, preemption by recompute or swap, a simulated clock | vLLM prefix caching, scheduler and swap, the ARC paper, Mooncake traces | Parts A and B done, 559 tests |
 
 ### System design
 
@@ -62,6 +63,8 @@ ai-systems-playbook/
     ├── graphs/
     │   ├── agent-plan-executor/
     │   └── learning-path-from-docs/
+    ├── hashing-and-caching/
+    │   └── kv-cache/             Part A: blocks and eviction, Part B: the scheduler
     ├── heaps/
     │   └── top-k-top-p-sampling/
     ├── search/
@@ -119,9 +122,9 @@ I write one LinkedIn post a week about a problem in this repo. Each post links t
 
 ## Roadmap
 
-**Up next:** *KV cache for multi-turn sessions, Part A: the block manager*.
+**Up next:** *Agent memory*, what an agent keeps between sessions, how it finds it again and what it forgets.
 
-In December 2026 I checked the plan against what engineers are working on now and rewrote it. The full plan, 21 problems and 12 system designs, is in **[ROADMAP.md](ROADMAP.md)**, along with what came out and why. Each DSA problem builds a component that a later design uses. The rate limiter and token quotas become parts of the AI gateway. The radix tree, the batcher and the KV cache become parts of inference serving.
+In December 2026 I checked the plan against what engineers are working on now and rewrote it. The full plan, 22 problems and 12 system designs, is in **[ROADMAP.md](ROADMAP.md)**, along with what came out and why. Each DSA problem builds a component that a later design uses. The rate limiter and token quotas become parts of the AI gateway. The radix tree, the batcher and the KV cache become parts of inference serving.
 
 Problems are grouped by pattern, and each group is a folder under `dsa/`:
 
@@ -130,10 +133,10 @@ Problems are grouped by pattern, and each group is a folder under `dsa/`:
 | Graphs and DAGs | Topological sort, SCC, union-find, graph search | Agent plan execution (done), document prerequisite graphs (done), tool-call loop detection |
 | Trees and tries | Trie, radix tree, tree search | Prefix-cache radix tree with LRU (done), routing by longest prefix, vocabulary tries for constrained decoding |
 | Heaps and top-K | Heaps, top-k selection | Top-k / top-p sampling (done), rescoring quantized search results |
-| Hashing and caching | LRU and ARC, chained block hashes, consistent hashing, MinHash | KV cache blocks and eviction, prefix routing, near-duplicate detection |
+| Hashing and caching | LRU and ARC, chained block hashes, consistent hashing, MinHash | KV cache blocks and eviction (done), prefix routing, near-duplicate detection |
 | Search | kNN, IVF/HNSW, quantization, binary search on the answer | Vector search (Part A, IVF: done; Part B, HNSW: done; Part C, quantization), the fewest GPUs that meet an SLO (done) |
 | DP and strings | Knapsack, prefix sums | Fitting an agent's context |
-| Optimisation | Greedy, bin packing, scheduling | Balancing experts across GPUs, continuous batching |
+| Optimisation | Greedy, bin packing, scheduling | Balancing experts across GPUs, continuous batching (done, in the KV cache) |
 | Concurrency | Token buckets, locks, channels, cancellation | Per-tenant rate limiter (done), dynamic batcher (done), token quotas, a stateless tool protocol |
 | Streaming and parsing | State machines, automata, incremental parsers | Constrained decoding, parsing tool-call JSON as it arrives |
 | ML from scratch | Numerically stable maths, sampling | Softmax, k-means, speculative decoding acceptance |
