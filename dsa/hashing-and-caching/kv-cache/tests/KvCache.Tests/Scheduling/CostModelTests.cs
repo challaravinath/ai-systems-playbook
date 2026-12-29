@@ -58,6 +58,40 @@ public class CostModelTests
     }
 
     [Fact]
+    public void Attention_pairs_count_each_new_token_with_every_token_up_to_itself()
+    {
+        // 3 tokens after 10 of context meet 11, 12 and 13 tokens, themselves included.
+        Assert.Equal(36, CostModel.AttentionPairs(tokens: 3, contextBefore: 10));
+        Assert.Equal(1, CostModel.AttentionPairs(1, 0));
+        Assert.Equal(0, CostModel.AttentionPairs(0, 500));
+        // However a prompt is cut into chunks, the pairs are the same.
+        Assert.Equal(CostModel.AttentionPairs(4096, 0), CostModel.AttentionPairs(2048, 0) + CostModel.AttentionPairs(2048, 2048));
+        // The longest Mooncake prompt in one go is past the range of an int.
+        Assert.Equal(7_962_652_110L, CostModel.AttentionPairs(126_195, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => CostModel.AttentionPairs(-1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => CostModel.AttentionPairs(1, -1));
+    }
+
+    [Fact]
+    public void Attention_arithmetic_grows_with_the_context_and_matches_the_weights_at_about_28_600_tokens()
+    {
+        // 4 operations x 4,096 hidden x 32 layers = 524,288 a pair, at half of 312 TFLOPS: 3.36 ms a million pairs.
+        double none = A100.StepMs(2048, 0, 0, 512);
+        Assert.InRange(A100.StepMs(2048, 0, 0, 512, attentionPairs: 1_000_000) - none, 3.360, 3.362);
+        // 2 x 7.5e9 matrix weights a token, over 524,288 a pair.
+        double equal = 2 * ModelProfile.Llama3_8B.MatmulParameters / 524_288;
+        Assert.InRange(equal, 28_500, 28_700);
+        Assert.Equal(2 * none, A100.StepMs(2048, 0, 0, 512, (long)Math.Round(2048 * equal)), 3);
+    }
+
+    [Fact]
+    public void A_single_decode_token_stays_bound_by_reading_the_weights_even_with_a_long_context()
+    {
+        // Its arithmetic, attention over 100,000 tokens included, is still far below the time to read the weights.
+        Assert.Equal(A100.StepMs(1, 100_000, 0, 512), A100.StepMs(1, 100_000, 0, 512, CostModel.AttentionPairs(1, 100_000)), 9);
+    }
+
+    [Fact]
     public void Copying_a_block_between_cpu_and_gpu_takes_about_2_6_ms()
     {
         // 64 MiB at the 26 GB/s CachedAttention measured over PCIe Gen4.
@@ -84,7 +118,8 @@ public class CostModelTests
         var h100 = new CostModel(ModelProfile.Llama3_8B, HardwareProfile.H100Sxm80GB);
         Assert.True(batch < h100.KneeTokens);
 
-        double modelMs = h100.StepMs(batch, contextTokensRead: batch * 1500L, blocksCopied: 0, blockSize: 512);
+        double modelMs = h100.StepMs(batch, contextTokensRead: batch * 1500L, blocksCopied: 0, blockSize: 512,
+            attentionPairs: batch * CostModel.AttentionPairs(1, 1500));
 
         Assert.InRange(modelMs / measuredMs, 0.7, 1.3);
     }
@@ -104,6 +139,7 @@ public class CostModelTests
 
         Assert.Equal(2 * A100.StepMs(1, 4096, 2, 512), slow.StepMs(1, 4096, 2, 512), 6);
         Assert.Equal(2 * A100.StepMs(4096, 0, 0, 512), slow.StepMs(4096, 0, 0, 512), 6);
+        Assert.Equal(2 * A100.StepMs(4096, 0, 0, 512, 9_000_000), slow.StepMs(4096, 0, 0, 512, 9_000_000), 6);
         Assert.Equal(2 * A100.StepMs(4096, 4096, 0, 512), lessEfficient.StepMs(4096, 4096, 0, 512), 6);
     }
 
@@ -114,6 +150,7 @@ public class CostModelTests
         Assert.Throws<ArgumentOutOfRangeException>(() => A100.StepMs(1, -1, 0, 512));
         Assert.Throws<ArgumentOutOfRangeException>(() => A100.StepMs(1, 0, -1, 512));
         Assert.Throws<ArgumentOutOfRangeException>(() => A100.StepMs(1, 0, 0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => A100.StepMs(1, 0, 0, 512, attentionPairs: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => (A100 with { BandwidthEfficiency = 0 }).StepMs(1, 0, 0, 512));
         Assert.Throws<ArgumentOutOfRangeException>(() => (A100 with { ComputeEfficiency = 1.5 }).StepMs(1, 0, 0, 512));
     }
