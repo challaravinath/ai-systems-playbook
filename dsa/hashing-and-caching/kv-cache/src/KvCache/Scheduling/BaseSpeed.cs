@@ -12,8 +12,9 @@ namespace KvCache.Scheduling;
 /// traffic can't hide a long queue in another. Each request against its own wait keeps long prompts, slow with no
 /// queue at all, from reading as a queue. The factor of 2 is this project's choice, not a published threshold.
 /// This rule replaced a first one, which compared the median first-token wait of the trace's last quarter with its
-/// first quarter's, after a smoke run on the Mooncake traces, before the sweep's results were taken: at the speed the
-/// first rule chose, the conversation trace's median first-token wait was 74 to 202 seconds in every eighth of the
+/// first quarter's, after a smoke run on the Mooncake traces, before the sweep's results were taken and before the
+/// clock counted attention arithmetic, so these numbers are from the earlier clock: at the speed
+/// the first rule chose, the conversation trace's median first-token wait was 74 to 202 seconds in every eighth of the
 /// trace with 40 to 127 requests waiting, against 5 to 6 seconds at half that speed. The queue was long all along
 /// without growing, which the first rule can't see.
 /// </para>
@@ -21,8 +22,8 @@ namespace KvCache.Scheduling;
 /// Its limits. The slow replay keeps the trace's own bursts (requests recorded at the same time still arrive
 /// together), so a request's queue-free wait can include a burst's queue: at speed 0.001 the Mooncake traces still had
 /// up to 27 (conversation) and 43 (tool agent) requests waiting, with some waiting in 6.5% of steps. The request then
-/// waits that long in both runs, and the ratio counts only the extra. A median passes a quarter where up to half the
-/// requests wait long, so a tail of long waits needs the p99 columns.
+/// waits that long in both runs, and the ratio counts only the extra (the counts are from the same earlier clock). A
+/// median passes a quarter where up to half the requests wait long, so a tail of long waits needs the p99 columns.
 /// </para>
 /// </summary>
 public static class BaseSpeed

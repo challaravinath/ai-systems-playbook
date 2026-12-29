@@ -29,7 +29,7 @@ public enum Speeds
 {
     /// <summary>The published speeds with the cost model's labelled efficiencies.</summary>
     Normal,
-    /// <summary>Compute at half speed: the batch size where arithmetic starts to cost more than reading weights halves.</summary>
+    /// <summary>Compute at half speed: the batch size where arithmetic, attention aside, starts to cost more than reading weights halves.</summary>
     ComputeHalf,
     ComputeDouble,
     /// <summary>Memory bandwidth at half speed: reading weights and KV costs twice as much.</summary>
@@ -79,7 +79,8 @@ public static class SchedulerGrid
 
     /// <summary>
     /// Below the base speed, at it, and past it. Not 4: in a trial on both traces at the published speeds and the whole
-    /// GPU, every cache and pre-emption count at 4 was the same as at 2, where requests already queue for most of the run.
+    /// GPU, before the clock counted attention arithmetic, every cache and pre-emption count at 4 was the same as at 2,
+    /// where requests already queue for most of the run.
     /// </summary>
     public static readonly IReadOnlyList<double> Loads = [0.5, 1, 2];
     public static readonly IReadOnlyList<double> GpuShares = [1, 0.75, 0.5];

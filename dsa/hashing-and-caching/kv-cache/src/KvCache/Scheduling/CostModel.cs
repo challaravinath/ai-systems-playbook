@@ -1,8 +1,8 @@
 namespace KvCache.Scheduling;
 
 /// <summary>
-/// A model's sizes, from its published config. Step time needs only two of them, the bytes of weights a step
-/// reads and the bytes of KV each token keeps; how many KV blocks fit also needs the bytes of all its weights.
+/// A model's sizes, from its published config. Step time needs its matrix weights, the bytes of KV each token
+/// keeps, and for attention its hidden size and layers; how many KV blocks fit also needs the bytes of all its weights.
 /// </summary>
 public sealed record ModelProfile(
     string Name, int Layers, int HiddenSize, int AttentionHeads, int KvHeads, int IntermediateSize, int VocabSize, int BytesPerValue,
@@ -83,16 +83,19 @@ public sealed record HardwareProfile(string Name, double MemoryBandwidthGBps, do
 /// assumptions. To see how much a result depends on them, run it again with the hardware speeds halved and
 /// doubled (a <see cref="HardwareProfile"/> made with <c>with</c>), since an efficiency can't go above 1.
 /// <list type="bullet">
-/// <item>The matrix multiplies take the longer of reading the weights (small batches are memory-bound) and doing
-/// the arithmetic (large batches are compute-bound).</item>
+/// <item>The model takes the longer of reading the weights (small batches are memory-bound) and doing all
+/// its arithmetic, matrix multiplies and attention (large batches are compute-bound).</item>
 /// <item>Every scheduled request reads the KV of the context before its new tokens in this step. A decode reads
-/// its whole context. A prompt chunk reads what came before it, cached prefix included. That is added on
-/// top.</item>
-/// <item>Attention arithmetic is left out. Sarathi-Serve states that "linear operators still contribute more than
-/// 80% to the total time even at high sequence lengths".</item>
-/// <item>Blocks copied between CPU and GPU (loads and swaps) add their full copy time, with no overlap with
-/// compute or between directions. That is an upper bound on copy cost.</item>
-/// <item>Arithmetic is 2 operations per matrix weight per token. Kaplan et al. 2020 say "the factor of two comes
+/// its whole context. A prompt chunk reads what came before it, cached prefix included. That is memory time,
+/// added on top with no overlap with the arithmetic, which is a little pessimistic for large batches.</item>
+/// <item>Attention arithmetic is 4 operations per hidden dimension, per layer, for each pair of a new token and a
+/// token up to it: a multiply and an add to compare them, and again to add up the values. It is small for short
+/// prompts and equals the matrix multiplies' arithmetic at about 28,600 tokens of context for Llama-3-8B.
+/// Sarathi-Serve states that "linear operators still contribute more than 80% to the total time even at high
+/// sequence lengths", but the Mooncake prompts go up to 126,195 tokens.</item>
+/// <item>Every block the caller says was copied between CPU and GPU adds its full copy time, with no overlap with
+/// compute or between directions. That is an upper bound on the cost of those copies.</item>
+/// <item>The matrix multiplies take 2 operations per matrix weight per token. Kaplan et al. 2020 say "the factor of two comes
 /// from the multiply-accumulate operation used in matrix multiplication". The output projection is charged for
 /// every token, though a server computes it only where it samples, which overcharges prompt tokens by about 7%
 /// of their arithmetic.</item>
@@ -115,11 +118,26 @@ public sealed record CostModel(ModelProfile Model, HardwareProfile Hardware)
     /// <summary>Time to read every matrix weight once, the floor of any step that runs the model.</summary>
     public double WeightReadMs => Model.MatmulParameters * Model.BytesPerValue / BytesPerMs;
 
-    /// <summary>Arithmetic time per token in the batch.</summary>
+    /// <summary>Arithmetic time per token in the batch, attention aside.</summary>
     public double ComputeMsPerToken => 2 * Model.MatmulParameters / (Hardware.PeakTflops * 1e12 * ComputeEfficiency / 1000);
 
-    /// <summary>Batch size in tokens where arithmetic starts to cost more than reading the weights.</summary>
+    /// <summary>Batch size in tokens where arithmetic, attention aside, starts to cost more than reading the weights.</summary>
     public double KneeTokens => WeightReadMs / ComputeMsPerToken;
+
+    /// <summary>
+    /// Pairs of a new token and a token up to it, itself included, when <paramref name="tokens"/> are computed after
+    /// <paramref name="contextBefore"/> earlier ones. The same however the tokens are split over steps.
+    /// </summary>
+    public static long AttentionPairs(int tokens, int contextBefore)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(tokens);
+        ArgumentOutOfRangeException.ThrowIfNegative(contextBefore);
+        return (long)tokens * contextBefore + (long)tokens * (tokens + 1) / 2;
+    }
+
+    /// <summary>Arithmetic time for these pairs.</summary>
+    public double AttentionMs(long pairs) =>
+        4.0 * pairs * Model.HiddenSize * Model.Layers / (Hardware.PeakTflops * 1e12 * ComputeEfficiency / 1000);
 
     public double KvReadMs(long tokens) => tokens * (double)Model.KvBytesPerToken / BytesPerMs;
 
@@ -150,9 +168,11 @@ public sealed record CostModel(ModelProfile Model, HardwareProfile Hardware)
     /// For every scheduled request, the tokens before this step's new tokens (cached, loaded or computed earlier),
     /// summed. Their KV is read by attention.
     /// </param>
-    /// <param name="blocksCopied">Blocks moved between CPU and GPU in this step.</param>
-    public double StepMs(int batchedTokens, long contextTokensRead, int blocksCopied, int blockSize)
+    /// <param name="blocksCopied">Blocks charged as copies between CPU and GPU in this step.</param>
+    /// <param name="attentionPairs"><see cref="AttentionPairs"/> summed over the scheduled requests.</param>
+    public double StepMs(int batchedTokens, long contextTokensRead, int blocksCopied, int blockSize, long attentionPairs = 0)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(attentionPairs);
         ArgumentOutOfRangeException.ThrowIfNegative(batchedTokens);
         ArgumentOutOfRangeException.ThrowIfNegative(contextTokensRead);
         ArgumentOutOfRangeException.ThrowIfNegative(blocksCopied);
@@ -160,7 +180,7 @@ public sealed record CostModel(ModelProfile Model, HardwareProfile Hardware)
         CheckShare(BandwidthEfficiency, nameof(BandwidthEfficiency));
         CheckShare(ComputeEfficiency, nameof(ComputeEfficiency));
 
-        double model = batchedTokens == 0 ? 0 : Math.Max(WeightReadMs, batchedTokens * ComputeMsPerToken);
+        double model = batchedTokens == 0 ? 0 : Math.Max(WeightReadMs, batchedTokens * ComputeMsPerToken + AttentionMs(attentionPairs));
         return model + KvReadMs(contextTokensRead) + CopyMs(blocksCopied, blockSize);
     }
 
