@@ -1,7 +1,7 @@
 # KV cache Part B swap space check
 
-Run 2026-12-28 14:56 +05:30. Microsoft Windows 10.0.26300, .NET 10.0.12.
-72 runs in 00:58:15, up to 2 side by side.
+Run 2026-12-29 07:51 +05:30. Microsoft Windows 10.0.26300, .NET 10.0.12.
+72 runs in 00:01:16, up to 2 side by side.
 
 Llama-3-8B on one simulated A100 80GB: 952 blocks of 512 tokens estimated to fit beside the weights.
 vLLM's A100 API-server defaults: budget 2048 tokens a step, at most 256 running, chunked prefill on;
