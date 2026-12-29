@@ -14,10 +14,10 @@ public enum Pressure
     Swap,
     /// <summary>
     /// Pre-empt by recompute, with a CPU tier below the GPU that evicted blocks drop into and load back from. No disk.
-    /// Loading back costs its copy time and dropping down is free: the tier's best case.
+    /// Loading back costs its full copy time. Dropping down is free, the best case for that half of the copying.
     /// </summary>
     CpuTier,
-    /// <summary>The same tier, with the full copy time charged for blocks dropping down too: its worst case.</summary>
+    /// <summary>The same tier, with the full copy time charged for blocks dropping down too, the worst case for it.</summary>
     CpuTierCharged,
 }
 

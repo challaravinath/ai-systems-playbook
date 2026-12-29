@@ -44,14 +44,15 @@ public static class SchedulerChecks
         // once. Dropped copies are left out: some never reached the CPU.
         else if (row.LoadedFromCpu + row.DroppedFromCpu > row.MovedToCpu)
             Add("moved", $"{row.LoadedFromCpu} loaded and {row.DroppedFromCpu} pushed out of the {row.MovedToCpu} moved to the CPU");
-        // What the clock was charged for. Swap's own copies depend on what the GPU still held, so they aren't checked.
+        // What the clock was charged for. How many blocks a swap copies depends on what the GPU still held, so a swap
+        // run is only checked for copies with no swaps.
         long copies = row.Case.Pressure switch
         {
             Pressure.CpuTier => row.LoadedFromCpu,
             Pressure.CpuTierCharged => row.LoadedFromCpu + row.MovedToCpu,
             _ => 0,
         };
-        if (row.Case.Pressure != Pressure.Swap && row.BlocksCopied != copies)
+        if (row.BlocksCopied != copies && (row.Case.Pressure != Pressure.Swap || row.SwappedOut == 0))
             Add("copied", $"{row.BlocksCopied} blocks charged as copies against {copies} moved");
         // First starts find blocks on the GPU or in CPU memory. Every block they found was a GPU hit or a load; returns
         // after a pre-emption can add more of both, so with no pre-emption the two are equal.

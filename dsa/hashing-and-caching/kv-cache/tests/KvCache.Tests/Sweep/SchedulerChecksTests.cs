@@ -45,6 +45,7 @@ public class SchedulerChecksTests
         { "tier", Healthy(Pressure.Swap) with { MovedToCpu = 1 } },
         { "moved", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4, DroppedFromCpu = 17 } },
         { "copied", Healthy() with { BlocksCopied = 1 } },
+        { "copied", Healthy(Pressure.Swap) with { BlocksCopied = 1 } },
         { "copied", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 24 } },
         { "copied", Healthy(Pressure.CpuTierCharged) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4 } },
         { "found", Healthy() with { FoundAtFirstStart = 51 * 512 } },
