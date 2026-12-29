@@ -1,8 +1,8 @@
 namespace KvCache.Scheduling;
 
 /// <summary>
-/// A model's sizes, from its published config. Step time needs only two of them, the bytes of weights a step
-/// reads and the bytes of KV each token keeps; how many KV blocks fit also needs the bytes of all its weights.
+/// A model's sizes, from its published config. Step time needs its matrix weights, the bytes of KV each token
+/// keeps, and for attention its hidden size and layers; how many KV blocks fit also needs the bytes of all its weights.
 /// </summary>
 public sealed record ModelProfile(
     string Name, int Layers, int HiddenSize, int AttentionHeads, int KvHeads, int IntermediateSize, int VocabSize, int BytesPerValue,
@@ -86,8 +86,8 @@ public sealed record HardwareProfile(string Name, double MemoryBandwidthGBps, do
 /// <item>The model takes the longer of reading the weights (small batches are memory-bound) and doing all
 /// its arithmetic, matrix multiplies and attention (large batches are compute-bound).</item>
 /// <item>Every scheduled request reads the KV of the context before its new tokens in this step. A decode reads
-/// its whole context. A prompt chunk reads what came before it, cached prefix included. That is added on
-/// top.</item>
+/// its whole context. A prompt chunk reads what came before it, cached prefix included. That is memory time,
+/// added on top with no overlap with the arithmetic, which is a little pessimistic for large batches.</item>
 /// <item>Attention arithmetic is 4 operations per hidden dimension, per layer, for each pair of a new token and a
 /// token up to it: a multiply and an add to compare them, and again to add up the values. It is small for short
 /// prompts and equals the matrix multiplies' arithmetic at about 28,600 tokens of context for Llama-3-8B.

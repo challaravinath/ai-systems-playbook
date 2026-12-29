@@ -78,6 +78,9 @@ public class CostModelTests
         // 4 operations x 4,096 hidden x 32 layers = 524,288 a pair, at half of 312 TFLOPS: 3.36 ms a million pairs.
         double none = A100.StepMs(2048, 0, 0, 512);
         Assert.InRange(A100.StepMs(2048, 0, 0, 512, attentionPairs: 1_000_000) - none, 3.360, 3.362);
+        // Llama-3-8B has 32 layers and 32 heads; with 16 heads only the layers may count.
+        var fewerHeads = A100 with { Model = ModelProfile.Llama3_8B with { AttentionHeads = 16 } };
+        Assert.Equal(A100.AttentionMs(1_000_000), fewerHeads.AttentionMs(1_000_000), 9);
         // 2 x 7.5e9 matrix weights a token, over 524,288 a pair.
         double equal = 2 * ModelProfile.Llama3_8B.MatmulParameters / 524_288;
         Assert.InRange(equal, 28_500, 28_700);
@@ -116,7 +119,8 @@ public class CostModelTests
     public void Decode_times_land_near_NVIDIAs_measurements_on_an_H100(int batch, double measuredMs)
     {
         var h100 = new CostModel(ModelProfile.Llama3_8B, HardwareProfile.H100Sxm80GB);
-        Assert.True(batch < h100.KneeTokens);
+        // Memory-bound, attention included, so this checks the memory side only.
+        Assert.True(batch * h100.ComputeMsPerToken + h100.AttentionMs(batch * CostModel.AttentionPairs(1, 1500)) < h100.WeightReadMs);
 
         double modelMs = h100.StepMs(batch, contextTokensRead: batch * 1500L, blocksCopied: 0, blockSize: 512,
             attentionPairs: batch * CostModel.AttentionPairs(1, 1500));
