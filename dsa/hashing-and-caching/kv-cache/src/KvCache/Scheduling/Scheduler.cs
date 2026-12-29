@@ -18,7 +18,8 @@ namespace KvCache.Scheduling;
 /// from it. With chunked prefill a request starts with as much of its prompt as the budget left allows, and only
 /// the blocks for that part. When the next request doesn't fit, admission stops for the step, with no skipping
 /// ahead.</item>
-/// <item>The clock moves on by the cost model's time for the step.</item>
+/// <item>The clock moves on by the cost model's time for the step. With a CPU tier, blocks loaded back always cost
+/// their copy; blocks evicted into it do only with <see cref="SchedulerOptions.ChargeMovesDown"/>.</item>
 /// <item>A request whose computed tokens caught up writes one output token. One that has written all its output
 /// finishes and gives its blocks back.</item>
 /// </list>
@@ -170,6 +171,9 @@ public sealed class Scheduler
         return all;
     }
 
+    /// <summary>Blocks evicted from the GPU into a CPU tier so far; 0 without tiers.</summary>
+    private long MovedDown => (_cache as TieredCache)?.Tiers.MovedToCpu ?? 0;
+
     /// <summary>One step. False if nothing was computed or copied.</summary>
     private bool Step()
     {
@@ -177,6 +181,7 @@ public sealed class Scheduler
         var scheduled = new List<(SimRequest Request, int Tokens)>();
         long context = 0;
         int copies = 0;
+        long movedDownBefore = MovedDown;
 
         int waitedForBlocks = 0;
         int preempted = 0, swappedOut = 0, swappedIn = 0;
@@ -309,6 +314,9 @@ public sealed class Scheduler
             copies += found.Loadable;
             scheduled.Add((r, tokens));
         }
+
+        if (_options.ChargeMovesDown)
+            copies += (int)(MovedDown - movedDownBefore);
 
         int batched = _options.TokenBudget - budget;
         // A pre-emption changed the state even if nothing ran. (Not reached in practice: a request alone always

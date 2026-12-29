@@ -27,10 +27,11 @@ public enum PreemptionMode
 /// <see cref="ChunkedPrefill"/> is enable_chunked_prefill. <see cref="Preemption"/> is how memory pressure is met.
 /// Chunking and pre-emption have no default here, so every run says which it uses. <see cref="SwapBlocks"/> is
 /// V0's swap_space, counted in blocks instead of GiB; it defaults to 0 since only swap pre-emption uses it.
+/// <see cref="ChargeMovesDown"/> is about the simulated clock, not vLLM.
 /// </summary>
 public sealed record SchedulerOptions
 {
-    public SchedulerOptions(int tokenBudget, int maxRunning, bool chunkedPrefill, PreemptionMode preemption, int swapBlocks = 0)
+    public SchedulerOptions(int tokenBudget, int maxRunning, bool chunkedPrefill, PreemptionMode preemption, int swapBlocks = 0, bool chargeMovesDown = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tokenBudget);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRunning);
@@ -44,6 +45,7 @@ public sealed record SchedulerOptions
         ChunkedPrefill = chunkedPrefill;
         Preemption = preemption;
         SwapBlocks = swapBlocks;
+        ChargeMovesDown = chargeMovesDown;
     }
 
     public int TokenBudget { get; }
@@ -60,6 +62,13 @@ public sealed record SchedulerOptions
 
     /// <summary>Blocks the CPU can hold for swapped-out requests, all of them together.</summary>
     public int SwapBlocks { get; }
+
+    /// <summary>
+    /// Whether a block evicted from the GPU into a CPU tier costs its copy time. Off, the move is free, as if it
+    /// always happened alongside compute; on, it costs the full copy, as a load back does. A real server falls
+    /// somewhere between, so run both. Moves on to disk are never charged.
+    /// </summary>
+    public bool ChargeMovesDown { get; }
 }
 
 /// <summary>
@@ -74,7 +83,8 @@ public readonly record struct Cancellation(long RequestId, double AtMs);
 /// request finished. <see cref="WaitedForBlocks"/> counts running requests that couldn't get a block this step,
 /// without pre-emption. <see cref="Preempted"/> counts requests pre-empted this step, with it, of which
 /// <see cref="SwappedOut"/> were swapped out (the rest were recomputed). <see cref="SwappedIn"/> counts swapped
-/// requests that resumed. <see cref="BlocksCopied"/> includes the blocks swapped out and in.
+/// requests that resumed. <see cref="BlocksCopied"/> includes the blocks swapped out and in,
+/// and blocks evicted into a CPU tier when <see cref="SchedulerOptions.ChargeMovesDown"/> is on.
 /// </summary>
 public readonly record struct StepRecord(
     long Step, double StartMs, double EndMs, int BatchedTokens, long ContextTokens, int BlocksCopied, int Running, int Waiting,
