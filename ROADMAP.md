@@ -6,7 +6,7 @@ A living plan. Problems are built in roughly this order, and the order changes a
 
 **December 2026 update.** I checked every planned problem against what engineers are working on now and rewrote the list. A problem stays only if it's live today, a shipping system or spec shows it, and it has an algorithm at its core that can be built, tested and measured. The old algorithms are still here. What changed is the problems they're applied to. The problems that came out are listed at the end, each with the reason.
 
-**Next up:** KV-cache block manager for multi-turn sessions (Part A of the KV cache problem).
+**Next up:** Agent memory.
 
 **How the two halves connect:** each DSA problem builds a component that a system design uses. By the time a design is written, its hardest parts already exist here as tested code. The **Used in** column shows the link.
 
@@ -27,8 +27,9 @@ A living plan. Problems are built in roughly this order, and the order changes a
 | [Fewest GPUs that meet the SLO](dsa/search/fewest-gpus-for-slo/) | Binary search on the answer | Inference serving | Done |
 | [Vector search, Part A: from brute force to IVF](dsa/search/vector-search/) | Heaps, k-means, recall vs latency | Embedding pipeline | Done |
 | [Vector search, Part B: HNSW](dsa/search/vector-search/) | Layered graphs, greedy search, priority queues | Embedding pipeline | Done |
-| KV cache for multi-turn sessions, Part A: the block manager | Free list, block table, reference counts, copy-on-write, chained hashing, LRU vs ARC eviction, memory tiers | Inference serving | Next |
-| KV cache for multi-turn sessions, Part B: the scheduler | Continuous batching, token budgets, greedy admission, pre-emption | Inference serving | Planned |
+| [KV cache for multi-turn sessions, Part A: the block manager](dsa/hashing-and-caching/kv-cache/) | Free list, block table, reference counts, chained hashing, LRU vs ARC eviction, memory tiers | Inference serving | Done |
+| [KV cache for multi-turn sessions, Part B: the scheduler](dsa/hashing-and-caching/kv-cache/) | Continuous batching, token budgets, greedy admission, pre-emption by recompute and swap | Inference serving | Done |
+| Agent memory: what to keep between sessions, how to find it, what to forget | To be chosen after I check how current systems do it | Agent platform | Next |
 | Route each request to the replica that holds its prefix | Longest prefix match, consistent hashing with bounded loads, power of two choices | Inference serving | Planned |
 | Fit an agent's context: budget, compaction, tool search | Prefix sums, binary search, knapsack DP vs greedy, eviction policy, BM25 | Agent platform | Planned |
 | Stateless tool protocol: retries, cancellation, cursors | State machines, idempotency keys with expiry, backoff with jitter, opaque cursors | Agent platform | Planned |
