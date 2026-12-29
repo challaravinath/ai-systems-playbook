@@ -9,7 +9,7 @@ public readonly record struct LatencyStats(double Mean, double Std, double Media
 
 /// <summary>
 /// What a finished run measured, with vLLM's benchmark definitions (vllm/benchmarks/serve.py and lib/utils.py at
-/// the pinned commit). Latencies count finished requests only, as the benchmark counts only successful ones:
+/// the main branch, read in December 2026). Latencies count finished requests only, as the benchmark counts only successful ones:
 /// time to first token (TTFT) from arrival to the first token; time per output token (TPOT), "(latency - ttft) /
 /// (output_len - 1)", only for requests writing more than one token; inter-token latency (ITL), every gap between a
 /// request's consecutive tokens, pooled over all requests; end-to-end (E2E) from arrival to the last token.

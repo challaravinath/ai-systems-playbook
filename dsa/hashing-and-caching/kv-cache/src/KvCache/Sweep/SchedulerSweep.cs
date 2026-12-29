@@ -98,7 +98,7 @@ public static class SchedulerSweep
 
     /// <summary>
     /// Runs every case, finding each trace's base speed for each <see cref="Speeds"/> once, and hands each row to
-    /// <paramref name="onRow"/> as it is done, so a long sweep can be written out as it goes.
+    /// <paramref name="onRow"/> as it is done, so a caller can show progress.
     /// </summary>
     public static IReadOnlyList<SchedulerRow> Run(
         IReadOnlyDictionary<string, IReadOnlyList<TraceRequest>> traces, IReadOnlyList<SchedulerCase> cases, Action<SchedulerRow>? onRow = null)

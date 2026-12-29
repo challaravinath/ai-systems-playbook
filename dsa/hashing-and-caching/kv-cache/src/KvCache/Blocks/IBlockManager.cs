@@ -22,8 +22,8 @@ public sealed record CacheStats
 }
 
 /// <summary>
-/// The seam between the KV memory layer and whatever drives it: a trace replay here, and later a
-/// scheduler. A request names its full prompt blocks by key, in order (see <see cref="BlockHash"/>), plus a count
+/// The seam between the KV memory layer and whatever drives it: a trace replay, or the scheduler
+/// through <see cref="IGrowableBlockManager"/>. A request names its full prompt blocks by key, in order (see <see cref="BlockHash"/>), plus a count
 /// of tokens that need blocks of their own.
 /// </summary>
 public interface IBlockManager

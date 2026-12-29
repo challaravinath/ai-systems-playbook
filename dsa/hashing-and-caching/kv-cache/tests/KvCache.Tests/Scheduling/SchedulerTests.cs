@@ -950,7 +950,7 @@ public class SchedulerTests
         var thrown = Assert.Throws<AggregateException>(() => run.Wait(TimeSpan.FromSeconds(20)));
         Assert.IsType<ArgumentException>(thrown.InnerException);
         // Without chunking a returning request computes all it holds in one step, so with recompute it must fit the
-        // budget. The reviewer's case: GPU 6, budget 8, prompt 4 and output 21 (24 tokens) would stall for good.
+        // budget. For example, GPU 6, budget 8, prompt 4 and output 21 (24 tokens) would stall for good.
         var longRun = Req(0, 0, 4, 21, 1);
         Assert.Throws<ArgumentException>(() => Make(Gpu(6), budget: 8, preemption: PreemptionMode.Recompute).Scheduler.Run([longRun]));
         // 8 tokens at most fit a budget of 8; with chunking, or without pre-emption, the budget doesn't limit it.

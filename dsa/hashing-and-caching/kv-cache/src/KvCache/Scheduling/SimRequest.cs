@@ -96,7 +96,7 @@ public sealed class SimRequest
     }
 
     /// <summary>Times the request was pre-empted, by recompute or by swap.</summary>
-    public int Preemptions { get; set; }
+    public int Preemptions { get; private set; }
 
     /// <summary>Of those, the times it was swapped out.</summary>
     public int SwapOuts { get; private set; }
@@ -114,7 +114,7 @@ public sealed class SimRequest
 
     /// <summary>
     /// Notes the tokens found as a waiting request starts; kept from the first start only. Found tokens are whole
-    /// blocks and short of the prompt, since at least the last block is always computed.
+    /// blocks and short of what the request holds, since at least its last token is always computed.
     /// </summary>
     public void NoteStart(int foundTokens)
     {
