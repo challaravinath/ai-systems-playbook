@@ -70,7 +70,7 @@ public class SchedulerGridTests
     [Fact]
     public void Gpu_sizes_are_shares_of_the_blocks_that_fit_beside_the_weights()
     {
-        // 952 blocks of 512 by published sizes (B9a-1); memory doesn't change with the hardware speed.
+        // 952 blocks of 512 by published sizes; memory doesn't change with the hardware speed.
         Assert.Equal(952, SchedulerGrid.GpuBlocks(1));
         Assert.Equal(714, SchedulerGrid.GpuBlocks(0.75));
         Assert.Equal(476, SchedulerGrid.GpuBlocks(0.5));

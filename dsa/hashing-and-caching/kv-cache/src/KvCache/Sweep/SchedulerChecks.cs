@@ -68,7 +68,7 @@ public static class SchedulerChecks
     /// <summary>
     /// Runs the trace with the sweep's own scheduler settings (recompute, so lookups take the same keys as the sweep's
     /// cases) on a GPU with room for every request's blocks, so nothing is evicted or pre-empted: the scheduler's hits
-    /// must equal Part A's bound (DECISIONS 12.33, F1), and every hit is a first start's. A control for the harness on
+    /// must equal Part A's bound, and every hit is a first start's. A control for the harness on
     /// the real trace, before any timed case; times play no part. The equality needs no prompt repeated whole that ends
     /// on a block: vLLM then computes the last block again, one hit below the bound (a test shows it). Both real traces
     /// meet it.
