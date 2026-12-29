@@ -7,7 +7,8 @@ namespace KvCache.Tiers;
 /// The GPU prefix cache with two tiers below it: CPU memory (bounded, <see cref="LruKeySet"/>) and disk
 /// (unbounded). A block evicted from the GPU moves down to the CPU; a key pushed out of the CPU moves down to disk.
 /// The disk tier can be left out; then a key pushed out of the CPU is forgotten, and must be computed again.
-/// Only keys move, as counts: no bytes and no transfer time.
+/// Only keys move, as counts: no bytes and no transfer time. The scheduler's cost model charges
+/// for the copies.
 /// The CPU tier keeps keys in the order they arrive from the GPU. With LRU on the GPU that is the order of last
 /// use, so the CPU tier is LRU. With ARC on the GPU, ARC can evict a recently used key before an older one, so the
 /// CPU order is only close to LRU.
