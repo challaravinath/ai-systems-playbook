@@ -12,8 +12,8 @@ public class SchedulerGridTests
     {
         var cases = SchedulerGrid.Cases(["conversation", "toolagent"]);
 
-        // 2 traces x 3 loads x 3 ways to meet pressure x 3 policies x 7 speeds x 3 GPU sizes.
-        Assert.Equal(1134, cases.Count);
+        // 2 traces x 3 loads x 4 ways to meet pressure x 3 policies x 7 speeds x 3 GPU sizes.
+        Assert.Equal(1512, cases.Count);
         Assert.Equal(cases.Count, cases.Distinct().Count());
         Assert.Equal([0.5, 1.0, 2.0], cases.Select(c => c.Load).Distinct().Order());
         Assert.Equal(Enum.GetValues<Speeds>(), cases.Select(c => c.Speeds).Distinct().Order());
@@ -49,6 +49,13 @@ public class SchedulerGridTests
         Assert.Equal(blocks, SchedulerGrid.Options(Pressure.Swap, gib).SwapBlocks);
         Assert.Equal(0, SchedulerGrid.Options(Pressure.Recompute, gib).SwapBlocks);
         Assert.Equal(0, SchedulerGrid.Options(Pressure.CpuTier, gib).SwapBlocks);
+    }
+
+    [Fact]
+    public void Only_the_charged_tier_pays_for_moves_down()
+    {
+        Assert.Equal([Pressure.CpuTierCharged],
+            Enum.GetValues<Pressure>().Where(p => SchedulerGrid.Options(p).ChargeMovesDown));
     }
 
     [Fact]
@@ -116,6 +123,7 @@ public class SchedulerGridTests
     [InlineData(Pressure.Recompute, PreemptionMode.Recompute, 0)]
     [InlineData(Pressure.Swap, PreemptionMode.Swap, 64)]
     [InlineData(Pressure.CpuTier, PreemptionMode.Recompute, 0)]
+    [InlineData(Pressure.CpuTierCharged, PreemptionMode.Recompute, 0)]
     public void Scheduler_settings_are_vllms_a100_server_defaults(Pressure pressure, PreemptionMode mode, int swapBlocks)
     {
         var options = SchedulerGrid.Options(pressure);
@@ -156,10 +164,12 @@ public class SchedulerGridTests
         Assert.Equal(stillFound, cache.Lookup(prompt).OnGpu);
     }
 
-    [Fact]
-    public void The_cpu_tier_holds_four_times_the_gpu_and_forgets_the_rest()
+    [Theory]
+    [InlineData(Pressure.CpuTier)]
+    [InlineData(Pressure.CpuTierCharged)]
+    public void The_cpu_tier_holds_four_times_the_gpu_and_forgets_the_rest(Pressure pressure)
     {
-        var cache = (TieredCache)SchedulerGrid.Cache(new SchedulerCase("t", 1, Pressure.CpuTier, "LRU", Speeds.Normal, 0.5));
+        var cache = (TieredCache)SchedulerGrid.Cache(new SchedulerCase("t", 1, pressure, "LRU", Speeds.Normal, 0.5));
 
         // Six requests that each fill the 476-block GPU: the last is on the GPU, four fit in CPU memory, and the
         // first is gone.

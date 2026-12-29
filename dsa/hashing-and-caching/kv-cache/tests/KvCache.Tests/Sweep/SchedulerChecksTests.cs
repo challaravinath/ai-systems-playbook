@@ -22,8 +22,10 @@ public class SchedulerChecksTests
         Assert.Empty(SchedulerChecks.Problems(Healthy()));
         Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.Swap) with { SwappedOut = 3, SwappedIn = 3, BlocksCopied = 12 }));
         // First starts can find blocks loaded from the CPU as well as GPU hits: 50 + 4.
-        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, FoundAtFirstStart = 54 * 512 }));
-        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, DroppedFromCpu = 16, CopiesDropped = 1, FoundAtFirstStart = 54 * 512 }));
+        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4, FoundAtFirstStart = 54 * 512 }));
+        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4, DroppedFromCpu = 16, CopiesDropped = 1, FoundAtFirstStart = 54 * 512 }));
+        // Charged, the moves down are copies too: 4 + 20.
+        Assert.Empty(SchedulerChecks.Problems(Healthy(Pressure.CpuTierCharged) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 24 }));
     }
 
     public static TheoryData<string, SchedulerRow> Broken => new()
@@ -41,10 +43,14 @@ public class SchedulerChecksTests
         { "tier", Healthy() with { DroppedFromCpu = 1 } },
         { "tier", Healthy() with { CopiesDropped = 1 } },
         { "tier", Healthy(Pressure.Swap) with { MovedToCpu = 1 } },
-        { "moved", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, DroppedFromCpu = 17 } },
+        { "moved", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4, DroppedFromCpu = 17 } },
+        { "copied", Healthy() with { BlocksCopied = 1 } },
+        { "copied", Healthy(Pressure.Swap) with { BlocksCopied = 1 } },
+        { "copied", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 24 } },
+        { "copied", Healthy(Pressure.CpuTierCharged) with { LoadedFromCpu = 4, MovedToCpu = 20, BlocksCopied = 4 } },
         { "found", Healthy() with { FoundAtFirstStart = 51 * 512 } },
         { "found", Healthy() with { Preemptions = 0, RecomputedTokens = 0, FoundAtFirstStart = 49 * 512 } },
-        { "found", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 4, FoundAtFirstStart = 55 * 512 } },
+        { "found", Healthy(Pressure.CpuTier) with { LoadedFromCpu = 4, MovedToCpu = 4, BlocksCopied = 4, FoundAtFirstStart = 55 * 512 } },
         { "keeps up", Healthy(load: 1) with { TtftGrowth = 2.5 } },
     };
 
