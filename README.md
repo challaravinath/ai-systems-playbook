@@ -117,6 +117,8 @@ I write one LinkedIn post a week about a problem in this repo. Each post links t
 | [How long a model server should wait to batch](https://lnkd.in/p/ddWAQSAJ) | [Dynamic batcher](dsa/concurrency/dynamic-batcher/) |
 | [How much of your data a RAG search reads](https://lnkd.in/p/dxyKir5E) | [Vector search, Part A: IVF](dsa/search/vector-search/) |
 | [IVF or HNSW at the same recall](https://lnkd.in/p/dvwat3SP) | [Vector search, Part B: HNSW](dsa/search/vector-search/) |
+| [What a KV cache keeps and what it forgets](https://lnkd.in/p/d_PVtVr5) | [KV cache, Part A: the block manager](dsa/hashing-and-caching/kv-cache/) |
+| [What a CPU tier is worth once copies cost time](https://lnkd.in/p/d9xDVwdc) | [KV cache, Part B: the scheduler](dsa/hashing-and-caching/kv-cache/) |
 
 ---
 
